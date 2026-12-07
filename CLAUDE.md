@@ -7,7 +7,8 @@ real hardware (IP-KVM) is available.
 
 - **Re-read `RULES.md` before starting any work** to pick up
   behaviour-policy changes.
-- The live plan is `plans/pyroxene.md` — forward work only.
+- The live plan is `~/.claude/plans/pyroxene.md` (per-user
+  Claude plans directory) — forward work only.
   Landed work goes to `BOOTSTRAP.md` §2; traps and lessons
   go here.
 - Commits are GPG-signed with the agent key, passed
