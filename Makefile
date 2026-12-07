@@ -1,9 +1,10 @@
 # Pyroxene bare-metal OS — build control.
-# NASM assembles x86/amd64; clang's integrated assembler
-# handles arm64 (NASM is x86-only). ld.lld links kernels,
-# llvm-objcopy flattens them for the BIOS boot path.
+# Unified toolchain: every source is GAS syntax, assembled
+# by clang's integrated assembler for the arch's triple,
+# linked by ld.lld. BIOS arches (x86, amd64) get their
+# boot sector and kernel flattened by llvm-objcopy into a
+# raw disk image; arm64 boots as an ELF on QEMU virt.
 
-NASM	:= nasm
 CLANG	:= clang
 LLD	:= ld.lld
 OBJCOPY	:= llvm-objcopy
@@ -20,67 +21,54 @@ IMGSZ	:= 16896
 QFLAGS		:= -display none -serial stdio -no-reboot
 ARM64_MACH	:= -M virt -cpu cortex-a57
 
+TRIPLE_x86	:= i686-unknown-none-elf
+TRIPLE_amd64	:= x86_64-unknown-none-elf
+TRIPLE_arm64	:= aarch64-unknown-none-elf
+
+KBASE_x86	:= 0x8000
+KBASE_amd64	:= 0x8000
+KBASE_arm64	:= 0x40080000
+
 .PHONY: all amd64 arm64 x86 \
 	run-amd64 run-arm64 run-x86 smoke clean
 
+# Keep chained pattern-rule intermediates; the ELFs are
+# wanted for debugging (gdb symbol files).
+.PRECIOUS: $(B)/%/boot.o $(B)/%/kernel.o $(B)/%/boot.elf \
+	$(B)/%/kernel.elf $(B)/%/boot.bin $(B)/%/kernel.bin
+
 all: amd64 arm64 x86
 
-# ---------------- amd64 (BIOS, long mode) ----------------
-
 amd64: $(B)/amd64/os.img
-
-$(B)/amd64/boot.bin: arch/amd64/boot.asm
-	@mkdir -p $(@D)
-	$(NASM) -f bin -o $@ $<
-
-$(B)/amd64/kernel.o: arch/amd64/kernel.asm
-	@mkdir -p $(@D)
-	$(NASM) -f elf64 -o $@ $<
-
-$(B)/amd64/kernel.elf: $(B)/amd64/kernel.o \
-		arch/amd64/kernel.ld
-	$(LLD) -T arch/amd64/kernel.ld -o $@ $<
-
-$(B)/amd64/kernel.bin: $(B)/amd64/kernel.elf
-	$(OBJCOPY) -O binary $< $@
-
-$(B)/amd64/os.img: $(B)/amd64/boot.bin $(B)/amd64/kernel.bin
-	cat $^ > $@
-	truncate -s $(IMGSZ) $@
-
-# ---------------- x86 (BIOS, protected mode) -------------
-
-x86: $(B)/x86/os.img
-
-$(B)/x86/boot.bin: arch/x86/boot.asm
-	@mkdir -p $(@D)
-	$(NASM) -f bin -o $@ $<
-
-$(B)/x86/kernel.o: arch/x86/kernel.asm
-	@mkdir -p $(@D)
-	$(NASM) -f elf32 -o $@ $<
-
-$(B)/x86/kernel.elf: $(B)/x86/kernel.o arch/x86/kernel.ld
-	$(LLD) -m elf_i386 -T arch/x86/kernel.ld -o $@ $<
-
-$(B)/x86/kernel.bin: $(B)/x86/kernel.elf
-	$(OBJCOPY) -O binary $< $@
-
-$(B)/x86/os.img: $(B)/x86/boot.bin $(B)/x86/kernel.bin
-	cat $^ > $@
-	truncate -s $(IMGSZ) $@
-
-# ---------------- arm64 (QEMU virt, EL1) ------------------
-
+x86:   $(B)/x86/os.img
 arm64: $(B)/arm64/kernel.elf
 
-$(B)/arm64/kernel.o: arch/arm64/kernel.s
-	@mkdir -p $(@D)
-	$(CLANG) --target=aarch64-unknown-none-elf -c -o $@ $<
+# ---------------- unified rules ---------------------------
 
-$(B)/arm64/kernel.elf: $(B)/arm64/kernel.o \
-		arch/arm64/kernel.ld
-	$(LLD) -T arch/arm64/kernel.ld -o $@ $<
+$(B)/%/boot.o: arch/%/boot.s
+	@mkdir -p $(@D)
+	$(CLANG) --target=$(TRIPLE_$*) -c -o $@ $<
+
+$(B)/%/kernel.o: arch/%/kernel.s
+	@mkdir -p $(@D)
+	$(CLANG) --target=$(TRIPLE_$*) -c -o $@ $<
+
+$(B)/%/boot.elf: $(B)/%/boot.o arch/boot.ld
+	$(LLD) -T arch/boot.ld -o $@ $<
+
+$(B)/%/kernel.elf: $(B)/%/kernel.o arch/kernel.ld
+	$(LLD) --defsym KBASE=$(KBASE_$*) \
+		-T arch/kernel.ld -o $@ $<
+
+$(B)/%/boot.bin: $(B)/%/boot.elf
+	$(OBJCOPY) -O binary $< $@
+
+$(B)/%/kernel.bin: $(B)/%/kernel.elf
+	$(OBJCOPY) -O binary $< $@
+
+$(B)/%/os.img: $(B)/%/boot.bin $(B)/%/kernel.bin
+	cat $^ > $@
+	truncate -s $(IMGSZ) $@
 
 # ---------------- run / test ------------------------------
 
