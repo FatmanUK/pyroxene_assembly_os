@@ -13,7 +13,8 @@ fail=0
 
 # Every boot must emit the banner plus each of these, in
 # any order; the TRAP line prints last and ends the poll.
-WANTS=("PYROXENE MEM" "PYROXENE PMM" "PYROXENE TRAP")
+WANTS=("PYROXENE MEM" "PYROXENE PMM" "PYROXENE TICK OK" \
+	"PYROXENE TRAP")
 
 # check NAME BANNER CMD...
 check() {

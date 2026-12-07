@@ -29,12 +29,31 @@ trap_common:
 	wfe
 	b 1b
 
+// One 128-byte vector slot branching to \h.
+.macro VENT h
+	.balign 128
+	b \h
+.endm
+
 	.balign 2048
 vectors:
-	.rept 16
-	b trap_common
+	VENT trap_common	// 0x000 sync, curr EL, SP0
+	VENT irq_handler	// 0x080 irq
+	VENT trap_common	// 0x100 fiq
+	VENT trap_common	// 0x180 serror
+	VENT trap_common	// 0x200 sync, curr EL, SPx
+	VENT irq_handler	// 0x280 irq (the live one:
+	VENT trap_common	// 0x300  SPSel=1 throughout)
+	VENT trap_common	// 0x380 serror
+	VENT trap_common	// 0x400 sync, lower EL, a64
+	VENT trap_common	// 0x480 irq
+	VENT trap_common	// 0x500 fiq
+	VENT trap_common	// 0x580 serror
+	VENT trap_common	// 0x600 sync, lower EL, a32
+	VENT trap_common	// 0x680 irq
+	VENT trap_common	// 0x700 fiq
+	VENT trap_common	// 0x780 serror
 	.balign 128
-	.endr
 
 	.section .rodata
 t_esr:	.asciz "PYROXENE TRAP esr="

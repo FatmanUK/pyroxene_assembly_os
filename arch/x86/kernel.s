@@ -14,6 +14,8 @@ _start:
 	call mem_init
 	call pmm_init
 	call pmm_test
+	call irq_init
+	call irq_wait
 	int3			// trap-path self-test
 1:
 	hlt

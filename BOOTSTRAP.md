@@ -5,11 +5,9 @@
 Goal: a bare-metal assembly OS booting on amd64, arm64 and
 x86, developed against QEMU, later real hardware via IP-KVM.
 
-1. Memory map discovery (E820 on BIOS arches, DTB parse on
-   arm64 virt).
-2. Physical page allocator over the discovered map.
-3. Timer tick & interrupts (PIC/PIT or LAPIC; GIC +
-   generic timer on arm64).
+Next milestone to be decided (candidates: paging beyond
+2 MiB + real PMM with free, scheduler over the tick,
+serial-input monitor shell, UEFI/real-hardware boot path).
 
 ## 2. State of Play
 
@@ -37,6 +35,15 @@ Scaffold landed and smoke-tested (2026-12-07):
 - Decisions: BIOS legacy boot for now (UEFI is future work
   for real hardware); fixed 32-sector kernel area read by
   the MBR; boot sectors self-pad with `.org 510`.
+- Milestones 3-5 (2026-12-07): memory discovery (E820 via
+  boot sector to buffer at 0x4000; arm64 FDT walk of the
+  DTB, booted via Linux Image header since bare ELFs get
+  no DTB from QEMU), watermark page allocator (arm64
+  skips first 2 MiB; no free yet), and timer interrupts
+  (PIC+PIT 100 Hz on IRQ0 vector 0x20, IDT grown to 48;
+  GICv2 + EL1 physical timer PPI 30 on arm64). Boot
+  output: BANNER, MEM lines, PMM pages, TICK OK, TRAP
+  dump — smoke asserts all five on every arch.
 - Milestone 2 (2026-12-07): per-arch console layer
   (`console.s`: init/putc/puts/puthex, convention in
   CLAUDE.md) and exception handling (`trap.s`): runtime-
@@ -64,8 +71,13 @@ Scaffold landed and smoke-tested (2026-12-07):
   verified 16→32→64 transition with minimal page tables.
 - COM1 init + putc/puts/puthex: `arch/{x86,amd64}/console.s`
   — real-hardware-safe UART bring-up.
-- ISR stub macro + runtime IDT fill: `arch/{x86,amd64}/trap.s`.
+- ISR stub macro + runtime IDT fill (idt_set):
+  `arch/{x86,amd64}/trap.s`.
 - EL1 vector table + ESR/ELR dump: `arch/arm64/trap.s`.
+- Minimal big-endian FDT walker: `arch/arm64/mem.s`.
+- Linux Image header for -kernel/booti: `arch/arm64/kernel.s`.
+- PIC remap + PIT: `arch/{x86,amd64}/irq.s`; GICv2 + EL1
+  timer with rearm: `arch/arm64/irq.s`.
 - PL011 banner loop: `arch/arm64/kernel.s` — matches the
   proven pre-scaffold probe.
 - QEMU poll-and-kill harness: `scripts/smoke.sh:check()` —
@@ -73,7 +85,8 @@ Scaffold landed and smoke-tested (2026-12-07):
 
 ## 5. Tested & Passing Status Confirmation
 
-`make smoke` on 2026-12-07 (milestone 2): PASS x86, amd64,
-arm64 — each asserts the boot banner AND the trap dump from
-the deliberate breakpoint (x86 v=03 ip=00008015, amd64
-ip=...8017, arm64 esr=f2000000 elr=...40080018).
+`make smoke` on 2026-12-07 (milestone 5): PASS x86, amd64,
+arm64 — each asserts banner, MEM map lines, PMM pages
+(consecutive 4 KiB: x86/amd64 from 0x100000, arm64 from
+0x40200000), TICK OK after 5 timer interrupts, and the
+TRAP dump from the deliberate breakpoint.

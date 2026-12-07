@@ -53,19 +53,25 @@ isr\n:
 	ISR 30,0
 	ISR 31,0
 
+	.global idt_set
+idt_set:			// %ecx vector, %eax handler;
+	leal idt(,%ecx,8), %edx	// clobbers %eax %edx
+	movw %ax, (%edx)	// offset 15:0
+	movw $0x08, 2(%edx)	// code selector
+	movw $0x8e00, 4(%edx)	// P, DPL0, 32-bit intr gate
+	shrl $16, %eax
+	movw %ax, 6(%edx)	// offset 31:16
+	ret
+
 trap_init:
 	movl $vectab, %esi
-	movl $idt, %edi
-	movl $32, %ecx
+	xorl %ecx, %ecx
 1:
 	lodsl			// stub address
-	movw %ax, (%edi)	// offset 15:0
-	movw $0x08, 2(%edi)	// code selector
-	movw $0x8e00, 4(%edi)	// P, DPL0, 32-bit intr gate
-	shrl $16, %eax
-	movw %ax, 6(%edi)	// offset 31:16
-	addl $8, %edi
-	loop 1b
+	call idt_set
+	incl %ecx
+	cmpl $32, %ecx
+	jb 1b
 	lidtl idtr
 	ret
 
@@ -104,9 +110,9 @@ t_nl:	.asciz "\r\n"
 
 	.section .data
 	.balign 4
-idtr:	.word 32 * 8 - 1
+idtr:	.word 48 * 8 - 1	// 32 exceptions + 16 IRQs
 	.long idt
 
 	.section .bss
 	.balign 8
-idt:	.skip 32 * 8
+idt:	.skip 48 * 8

@@ -52,12 +52,12 @@ isr\n:
 	ISR 30,0
 	ISR 31,0
 
-trap_init:
-	leaq vectab(%rip), %rsi
+	.global idt_set
+idt_set:			// %ecx vector, %rax handler;
+	movl %ecx, %edx		// clobbers %rax %rdx %rdi
+	shll $4, %edx
 	leaq idt(%rip), %rdi
-	movl $32, %ecx
-1:
-	lodsq			// stub address
+	addq %rdx, %rdi
 	movw %ax, (%rdi)	// offset 15:0
 	movw $0x18, 2(%rdi)	// 64-bit code selector
 	movw $0x8e00, 4(%rdi)	// P, DPL0, intr gate, IST=0
@@ -66,8 +66,17 @@ trap_init:
 	shrq $16, %rax
 	movl %eax, 8(%rdi)	// offset 63:32
 	movl $0, 12(%rdi)	// reserved
-	addq $16, %rdi
-	loop 1b
+	ret
+
+trap_init:
+	leaq vectab(%rip), %rsi
+	xorl %ecx, %ecx
+1:
+	lodsq			// stub address
+	call idt_set
+	incl %ecx
+	cmpl $32, %ecx
+	jb 1b
 	lidt idtr(%rip)
 	ret
 
@@ -106,9 +115,9 @@ t_nl:	.asciz "\r\n"
 
 	.section .data
 	.balign 8
-idtr:	.word 32 * 16 - 1
+idtr:	.word 48 * 16 - 1	// 32 exceptions + 16 IRQs
 	.quad idt
 
 	.section .bss
 	.balign 16
-idt:	.skip 32 * 16
+idt:	.skip 48 * 16

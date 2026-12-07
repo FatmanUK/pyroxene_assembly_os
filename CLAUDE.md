@@ -79,7 +79,32 @@ llvm-objcopy, qemu-system-{x86_64,i386,aarch64} 8.2.
   without replacing the smoke assertion.
 - llvm-objcopy -O binary does not materialise trailing
   .bss: anything in .bss (IDT, stacks) is NOT zeroed at
-  load — initialise it at runtime before use.
+  load — initialise it at runtime before use. Zero-init
+  counters (ticks) go in .data, which IS in the image.
+- QEMU passes a DTB (x0) and loads one into RAM only for
+  kernels using the **Linux boot protocol**; a bare ELF
+  `-kernel` on virt gets neither. The arm64 kernel.bin
+  therefore starts with a Linux Image header (text_offset
+  0x80000 = link address, magic "ARM\x64") and QEMU/U-Boot
+  boot the flat binary. kernel.elf remains for debugging.
+- E820 is collected by the boot sectors in real mode into
+  a fixed buffer: dword count at 0x4000, 24-byte entries
+  from 0x4008 (amd64 page tables end at 0x3fff). mem_init
+  prints the map and picks the largest usable region
+  >=1 MiB (x86 skips entries with high dwords set — PAE
+  out of scope).
+- pmm is a watermark (bump) allocator; arm64 skips the
+  first 2 MiB of RAM (DTB at base, kernel at +0x80000).
+  No free() — replace when something returns pages.
+- IRQs: PIC remapped to 0x20-0x2f, PIT ch0 100 Hz; all 16
+  gates point at a spurious sink (masked PICs still emit
+  spurious IRQ7) before IRQ0 gets the tick handler; gates
+  are set via idt_set in trap.s (IDT is 48 entries).
+  arm64: GICv2 at 0x08000000/0x08010000 (QEMU virt
+  default), EL1 physical timer is PPI 30, rearmed by
+  writing cntp_tval_el0 each tick; never EOI INTID 1023.
+  The vector-table IRQ slots (0x080/0x280) branch to
+  irq_handler, the rest to trap_common.
 - Makefile trap: an inline comment after a variable value
   embeds trailing whitespace in the value — keep comments on
   their own line.
