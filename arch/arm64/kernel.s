@@ -32,6 +32,8 @@ entry:
 	ldr x0, =banner
 	bl con_puts
 	bl mem_init
+	bl pmm_init
+	bl pmm_test
 	brk #0			// trap-path self-test
 1:
 	wfe
