@@ -45,20 +45,22 @@ arm64: $(B)/arm64/kernel.elf
 
 # ---------------- unified rules ---------------------------
 
-$(B)/%/boot.o: arch/%/boot.s
-	@mkdir -p $(@D)
-	$(CLANG) --target=$(TRIPLE_$*) -c -o $@ $<
+# Kernel objects, linked in order: entry object first so
+# _start lands at KBASE for the flattened BIOS path.
+KOBJS	:= kernel.o console.o
 
-$(B)/%/kernel.o: arch/%/kernel.s
+$(B)/%.o: arch/%.s
 	@mkdir -p $(@D)
-	$(CLANG) --target=$(TRIPLE_$*) -c -o $@ $<
+	$(CLANG) --target=$(TRIPLE_$(word 1,$(subst /, ,$*))) \
+		-c -o $@ $<
 
 $(B)/%/boot.elf: $(B)/%/boot.o arch/boot.ld
 	$(LLD) -T arch/boot.ld -o $@ $<
 
-$(B)/%/kernel.elf: $(B)/%/kernel.o arch/kernel.ld
+$(B)/%/kernel.elf: $(addprefix $(B)/%/,$(KOBJS)) \
+		arch/kernel.ld
 	$(LLD) --defsym KBASE=$(KBASE_$*) \
-		-T arch/kernel.ld -o $@ $<
+		-T arch/kernel.ld -o $@ $(filter %.o,$^)
 
 $(B)/%/boot.bin: $(B)/%/boot.elf
 	$(OBJCOPY) -O binary $< $@

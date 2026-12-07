@@ -1,23 +1,25 @@
 // Pyroxene arm64 kernel entry.
-// QEMU virt machine loads the ELF at its link address
-// (RAM base 0x40000000). Prints the boot banner on the
-// PL011 UART at 0x09000000 and parks the core.
+// QEMU virt loads the ELF at its link address (RAM base
+// 0x40000000). Sets up a stack (nested bl needs one),
+// prints the boot banner on the console and parks.
 
 	.section .text
 	.global _start
 
 _start:
-	ldr x0, =0x09000000	// PL011 data register
-	ldr x1, =banner
+	ldr x0, =stack_top
+	mov sp, x0
+	bl con_init
+	ldr x0, =banner
+	bl con_puts
 1:
-	ldrb w2, [x1], #1
-	cbz w2, 2f
-	str w2, [x0]
-	b 1b
-2:
 	wfe
-	b 2b
+	b 1b
 
 	.section .rodata
-banner:
-	.asciz "PYROXENE ARM64 BOOT OK\n"
+banner:	.asciz "PYROXENE ARM64 BOOT OK\r\n"
+
+	.section .bss
+	.balign 16
+stack:	.skip 4096
+stack_top:
