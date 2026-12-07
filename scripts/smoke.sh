@@ -11,26 +11,33 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 fail=0
 
-# check NAME BANNER CMD... — polls for the trap line (it
-# prints last), then asserts banner AND trap dump.
+# Every boot must emit the banner plus each of these, in
+# any order; the TRAP line prints last and ends the poll.
+WANTS=("PYROXENE MEM" "PYROXENE TRAP")
+
+# check NAME BANNER CMD...
 check() {
-	local name=$1 banner=$2 trap="PYROXENE TRAP"
+	local name=$1 banner=$2 last="PYROXENE TRAP"
 	shift 2
 	"$@" > "$out/$name.log" 2>&1 &
 	local pid=$!
-	local i
+	local i w missing=""
 	for i in $(seq 1 100); do
-		grep -q "$trap" "$out/$name.log" && break
+		grep -q "$last" "$out/$name.log" && break
 		kill -0 "$pid" 2>/dev/null || break
 		sleep 0.1
 	done
 	kill "$pid" 2>/dev/null
 	wait "$pid" 2>/dev/null
-	if grep -q "$banner" "$out/$name.log" &&
-	   grep -q "$trap" "$out/$name.log"; then
-		echo "PASS $name: $(grep "$trap" "$out/$name.log")"
+	for w in "$banner" "${WANTS[@]}"; do
+		grep -q "$w" "$out/$name.log" ||
+			missing="$missing '$w'"
+	done
+	if [ -z "$missing" ]; then
+		echo "PASS $name"
+		sed 's/^/    /' "$out/$name.log"
 	else
-		echo "FAIL $name: missing banner or trap line:"
+		echo "FAIL $name: missing$missing; log:"
 		sed 's/^/    /' "$out/$name.log"
 		fail=1
 	fi
@@ -47,6 +54,6 @@ check amd64 "PYROXENE AMD64 BOOT OK" \
 check arm64 "PYROXENE ARM64 BOOT OK" \
 	qemu-system-aarch64 -M virt -cpu cortex-a57 \
 	-display none -serial stdio \
-	-kernel build/arm64/kernel.elf
+	-kernel build/arm64/kernel.bin
 
 exit $fail

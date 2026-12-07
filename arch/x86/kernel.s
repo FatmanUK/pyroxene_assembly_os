@@ -11,6 +11,7 @@ _start:
 	call trap_init
 	movl $banner, %esi
 	call con_puts
+	call mem_init
 	int3			// trap-path self-test
 1:
 	hlt

@@ -1,18 +1,37 @@
 // Pyroxene arm64 kernel entry.
-// QEMU virt loads the ELF at its link address (RAM base
-// 0x40000000). Sets up a stack (nested bl needs one),
-// prints the boot banner on the console and parks.
+// The flat binary starts with a Linux arm64 Image header:
+// loaders (QEMU -kernel, U-Boot booti) then place it at
+// RAM base + text_offset = 0x40080000 (the link address)
+// and pass the DTB address in x0. A bare ELF boot gets no
+// DTB from QEMU, which is why the Image path is used.
+// Sets up a stack (nested bl needs one), prints the boot
+// banner and parks.
 
 	.section .text
 	.global _start
 
 _start:
+	b entry			// code0: jump over header
+	.long 0			// code1
+	.quad 0x80000		// text_offset from RAM base
+	.quad 0x10000		// image_size (generous)
+	.quad 0			// flags: LE, 4K pages
+	.quad 0			// reserved
+	.quad 0			// reserved
+	.quad 0			// reserved
+	.ascii "ARM\x64"	// magic
+	.long 0			// reserved
+
+entry:
+	ldr x1, =dtb_ptr	// loader passes the DTB in x0
+	str x0, [x1]
 	ldr x0, =stack_top
 	mov sp, x0
 	bl con_init
 	bl trap_init
 	ldr x0, =banner
 	bl con_puts
+	bl mem_init
 	brk #0			// trap-path self-test
 1:
 	wfe

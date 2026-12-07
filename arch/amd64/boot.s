@@ -30,6 +30,25 @@ _start:
 	int $0x13
 	jc fail
 
+	// E820 memory map: dword count at 0x4000, 24-byte
+	// entries from 0x4008 — read by the kernel's mem_init.
+	// (Page tables stop at 0x3fff, so 0x4000+ is free.)
+	movl $0, 0x4000
+	xorl %ebx, %ebx
+	movl $0x4008, %edi
+5:
+	movl $0xe820, %eax
+	movl $0x534d4150, %edx	// 'SMAP'
+	movl $24, %ecx
+	int $0x15
+	jc 6f
+	cmpl $0x534d4150, %eax
+	jne 6f
+	incl 0x4000
+	addw $24, %di
+	testl %ebx, %ebx
+	jnz 5b
+6:
 	inb $0x92, %al		// fast A20 gate
 	orb $2, %al
 	outb %al, $0x92

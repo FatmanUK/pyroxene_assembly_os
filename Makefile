@@ -34,20 +34,20 @@ KBASE_arm64	:= 0x40080000
 
 # Keep chained pattern-rule intermediates; the ELFs are
 # wanted for debugging (gdb symbol files).
-.PRECIOUS: $(B)/%/boot.o $(B)/%/kernel.o $(B)/%/boot.elf \
-	$(B)/%/kernel.elf $(B)/%/boot.bin $(B)/%/kernel.bin
+.PRECIOUS: $(B)/%.o $(B)/%/boot.elf $(B)/%/kernel.elf \
+	$(B)/%/boot.bin $(B)/%/kernel.bin
 
 all: amd64 arm64 x86
 
 amd64: $(B)/amd64/os.img
 x86:   $(B)/x86/os.img
-arm64: $(B)/arm64/kernel.elf
+arm64: $(B)/arm64/kernel.bin
 
 # ---------------- unified rules ---------------------------
 
 # Kernel objects, linked in order: entry object first so
 # _start lands at KBASE for the flattened BIOS path.
-KOBJS	:= kernel.o console.o trap.o
+KOBJS	:= kernel.o console.o trap.o mem.o
 
 $(B)/%.o: arch/%.s
 	@mkdir -p $(@D)
@@ -84,7 +84,7 @@ run-x86: x86
 
 run-arm64: arm64
 	$(QEMU_ARM64) $(ARM64_MACH) \
-		-kernel $(B)/arm64/kernel.elf $(QFLAGS)
+		-kernel $(B)/arm64/kernel.bin $(QFLAGS)
 
 smoke: all
 	./scripts/smoke.sh

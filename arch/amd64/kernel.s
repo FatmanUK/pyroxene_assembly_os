@@ -11,6 +11,7 @@ _start:
 	call trap_init
 	leaq banner(%rip), %rsi
 	call con_puts
+	call mem_init
 	int3			// trap-path self-test
 1:
 	hlt
