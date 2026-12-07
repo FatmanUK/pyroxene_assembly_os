@@ -57,6 +57,29 @@ llvm-objcopy, qemu-system-{x86_64,i386,aarch64} 8.2.
   `make run-*` is quit with Ctrl-C.
 - Serial: COM1 0x3f8 initialised to 115200 8N1 before use
   (QEMU tolerates no init; real hardware will not).
+- Console API (`arch/<arch>/console.s`): con_init,
+  con_putc, con_puts, con_puthex. Args: x86 char %bl / str
+  %esi / val %eax (8 digits); amd64 %bl / %rsi / %rax (16);
+  arm64 w0 / x0 / x0 (16). Clobbers documented per file;
+  callers keep state in preserved regs (%ebp/%edi,
+  %rbp/%rdi, x19-x29).
+- Traps (`arch/<arch>/trap.s`): x86/amd64 IDTs are filled
+  at runtime from a stub table — static gate encoding
+  splits offsets into halves and is not worth hand
+  assembly. ISR stubs normalise to [vector][error][ip] by
+  pushing a dummy error code where the CPU pushes none
+  (vectors 8,10-14,17,21 push one). amd64 gates use
+  selector 0x18 (boot GDT 64-bit code). arm64: VBAR_EL1
+  table must be 2 KiB aligned, entries 128 B apart; brk's
+  ESR EC is 0x3C (0xf2000000). The arm64 entry needed a
+  stack before any nested bl (4 KiB in .bss).
+- The kernel's deliberate `int3`/`brk #0` after the banner
+  is the trap-path self-test; the smoke test asserts both
+  the banner and the "PYROXENE TRAP" dump. Don't remove it
+  without replacing the smoke assertion.
+- llvm-objcopy -O binary does not materialise trailing
+  .bss: anything in .bss (IDT, stacks) is NOT zeroed at
+  load — initialise it at runtime before use.
 - Makefile trap: an inline comment after a variable value
   embeds trailing whitespace in the value — keep comments on
   their own line.

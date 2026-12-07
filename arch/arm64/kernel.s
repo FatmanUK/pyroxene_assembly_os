@@ -10,8 +10,10 @@ _start:
 	ldr x0, =stack_top
 	mov sp, x0
 	bl con_init
+	bl trap_init
 	ldr x0, =banner
 	bl con_puts
+	brk #0			// trap-path self-test
 1:
 	wfe
 	b 1b

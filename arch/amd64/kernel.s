@@ -8,8 +8,10 @@
 
 _start:
 	call con_init
+	call trap_init
 	leaq banner(%rip), %rsi
 	call con_puts
+	int3			// trap-path self-test
 1:
 	hlt
 	jmp 1b

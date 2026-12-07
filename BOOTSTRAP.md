@@ -5,12 +5,11 @@
 Goal: a bare-metal assembly OS booting on amd64, arm64 and
 x86, developed against QEMU, later real hardware via IP-KVM.
 
-1. Exception handling: IDT + fault reporting (amd64/x86),
-   EL1 vector table (arm64).
-2. Common console/klog layer so banners and panics share
-   one code path per arch.
-3. Memory map discovery (E820 on BIOS arches, DTB parse on
+1. Memory map discovery (E820 on BIOS arches, DTB parse on
    arm64 virt).
+2. Physical page allocator over the discovered map.
+3. Timer tick & interrupts (PIC/PIT or LAPIC; GIC +
+   generic timer on arm64).
 
 ## 2. State of Play
 
@@ -38,6 +37,15 @@ Scaffold landed and smoke-tested (2026-12-07):
 - Decisions: BIOS legacy boot for now (UEFI is future work
   for real hardware); fixed 32-sector kernel area read by
   the MBR; boot sectors self-pad with `.org 510`.
+- Milestone 2 (2026-12-07): per-arch console layer
+  (`console.s`: init/putc/puts/puthex, convention in
+  CLAUDE.md) and exception handling (`trap.s`): runtime-
+  filled IDTs with 32 normalised ISR stubs (x86/amd64),
+  2 KiB-aligned VBAR_EL1 table (arm64). Dump-and-halt
+  contract; a deliberate int3/brk after the banner makes
+  the trap path part of every smoke run. Kernels link from
+  ordered KOBJS (entry object first, keeping _start at
+  KBASE).
 - Smoke criterion inherited from /tmp/baremetal-smoke
   probes: "<ARCH> BOOT OK" over serial.
 
@@ -54,8 +62,10 @@ Scaffold landed and smoke-tested (2026-12-07):
 
 - amd64 mode climb: `arch/amd64/boot.s` (pm32/lm64) —
   verified 16→32→64 transition with minimal page tables.
-- COM1 init + putc/puts: `arch/{x86,amd64}/kernel.s` —
-  real-hardware-safe UART bring-up.
+- COM1 init + putc/puts/puthex: `arch/{x86,amd64}/console.s`
+  — real-hardware-safe UART bring-up.
+- ISR stub macro + runtime IDT fill: `arch/{x86,amd64}/trap.s`.
+- EL1 vector table + ESR/ELR dump: `arch/arm64/trap.s`.
 - PL011 banner loop: `arch/arm64/kernel.s` — matches the
   proven pre-scaffold probe.
 - QEMU poll-and-kill harness: `scripts/smoke.sh:check()` —
@@ -63,6 +73,7 @@ Scaffold landed and smoke-tested (2026-12-07):
 
 ## 5. Tested & Passing Status Confirmation
 
-`make smoke` on 2026-12-07 (post GAS unification): PASS
-x86, PASS amd64, PASS arm64 (banner observed on serial for
-all three).
+`make smoke` on 2026-12-07 (milestone 2): PASS x86, amd64,
+arm64 — each asserts the boot banner AND the trap dump from
+the deliberate breakpoint (x86 v=03 ip=00008015, amd64
+ip=...8017, arm64 esr=f2000000 elr=...40080018).

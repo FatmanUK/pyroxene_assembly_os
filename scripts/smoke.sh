@@ -11,23 +11,26 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 fail=0
 
+# check NAME BANNER CMD... — polls for the trap line (it
+# prints last), then asserts banner AND trap dump.
 check() {
-	local name=$1 want=$2
+	local name=$1 banner=$2 trap="PYROXENE TRAP"
 	shift 2
 	"$@" > "$out/$name.log" 2>&1 &
 	local pid=$!
 	local i
 	for i in $(seq 1 100); do
-		grep -q "$want" "$out/$name.log" && break
+		grep -q "$trap" "$out/$name.log" && break
 		kill -0 "$pid" 2>/dev/null || break
 		sleep 0.1
 	done
 	kill "$pid" 2>/dev/null
 	wait "$pid" 2>/dev/null
-	if grep -q "$want" "$out/$name.log"; then
-		echo "PASS $name: $want"
+	if grep -q "$banner" "$out/$name.log" &&
+	   grep -q "$trap" "$out/$name.log"; then
+		echo "PASS $name: $(grep "$trap" "$out/$name.log")"
 	else
-		echo "FAIL $name: no '$want' in serial output:"
+		echo "FAIL $name: missing banner or trap line:"
 		sed 's/^/    /' "$out/$name.log"
 		fail=1
 	fi
