@@ -1,6 +1,7 @@
-// Pyroxene arm64 interrupts: GICv2 (QEMU virt default;
-// distributor 0x08000000, cpu interface 0x08010000) and
-// the EL1 physical generic timer (PPI 30) at 100 Hz.
+// Pyroxene arm64 interrupts: GICv2 (bases discovered from
+// the DTB into gicd_base/gicc_base — .data, so secondaries
+// read them safely after their MMU replay) and the EL1
+// physical generic timer (PPI 30) at 100 Hz.
 // irq_handler is entered from the vector table in trap.s;
 // it preserves every register it touches and rearms the
 // timer. irq_wait: wfi until 5 ticks, print the TICK line.
@@ -8,16 +9,15 @@
 	.section .text
 	.global irq_init, irq_handler, irq_wait, irq_resume
 
-	.set GICD, 0x08000000
-	.set GICC, 0x08010000
-
 irq_init:
-	ldr x9, =GICD
+	ldr x9, =gicd_base
+	ldr x9, [x9]
 	mov w10, #1
 	str w10, [x9]		// GICD_CTLR: enable
 	mov w10, #(1 << 30)	// PPI 30: EL1 phys timer
 	str w10, [x9, #0x100]	// GICD_ISENABLER0
-	ldr x9, =GICC
+	ldr x9, =gicc_base
+	ldr x9, [x9]
 	mov w10, #0xff
 	str w10, [x9, #4]	// GICC_PMR: allow all
 	mov w10, #1
@@ -87,7 +87,8 @@ irq_resume:			// also ufault's exit: restore
 
 irq_body:			// ack, tick, rearm, switch
 	stp x29, x30, [sp, #-16]!
-	ldr x9, =GICC
+	ldr x9, =gicc_base
+	ldr x9, [x9]
 	ldr w0, [x9, #0x0c]	// GICC_IAR: ack
 	and w1, w0, #0x3ff
 	mov w11, #1023		// spurious: no EOI

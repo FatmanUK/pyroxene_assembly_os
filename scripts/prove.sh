@@ -129,7 +129,8 @@ PGE="PYROXENE TLB PGE OK"
 # arm64 asserts the DTB discovery with QEMU virt's exact
 # values alongside the ASID line.
 A64=("PYROXENE TLB ASID OK" \
-	"PYROXENE DTB UART base=0000000009000000 clk=00000000016e3600")
+	"PYROXENE DTB UART base=0000000009000000 clk=00000000016e3600" \
+	"PYROXENE DTB GIC d=0000000008000000 c=0000000008010000")
 
 matrix() {
 	local m
@@ -171,7 +172,10 @@ feed_props() {
 	printf 'ticks\r'
 	sleep 0.3
 	local c s
-	c=$(grep -ao 'c=[0-9a-f]*' "$log" | head -1 | cut -c3-)
+	# anchor to the PMM line: the DTB GIC line also
+	# carries a bare c= field
+	c=$(grep -a 'PYROXENE PMM' "$log" | \
+		grep -ao 'c=[0-9a-f]*' | head -1 | cut -c3-)
 	s=$(( 0x$c + 0x10000 ))
 	printf 'poke %x deadbeef\r' $s
 	sleep 0.3
@@ -184,7 +188,7 @@ feed_props() {
 
 vprops() {		# vprops NAME HEXWIDTH KERNEL.BIN
 	local name=$1 w=$2 kbin=$3 exp
-	local vals
+	local vals pre=$fail
 	mapfile -t vals < <(grep -aoE "^[0-9a-f]{$w}" \
 		"$out/$name.log")
 	if [ "${#vals[@]}" -lt 4 ]; then
@@ -206,7 +210,7 @@ vprops() {		# vprops NAME HEXWIDTH KERNEL.BIN
 		bad "$name: kernel text readback"
 	grep -q "PYROXENE TRAP" "$out/$name.log" || \
 		bad "$name: no trap dump"
-	echo "PASS $name"
+	[ "$fail" = "$pre" ] && echo "PASS $name"
 }
 
 feed_high() {			# poke/peek above 4 GiB

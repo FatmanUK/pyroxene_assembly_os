@@ -1,5 +1,6 @@
-// Pyroxene arm64 SMP bring-up: PSCI CPU_ON through hvc #0
-// (QEMU virt without EL3 exposes PSCI on the HVC conduit)
+// Pyroxene arm64 SMP bring-up: PSCI CPU_ON through the
+// conduit the DTB names (psci_smc: smc #0 or hvc #0; QEMU
+// virt without EL3 says hvc)
 // for MPIDRs 1-3, one at a time; the context-id argument
 // carries each secondary's pmm_alloc'd stack top and
 // arrives in its x0. Secondaries enter at EL1, MMU off:
@@ -28,7 +29,14 @@ smp_init:
 	ldr x0, =PSCI_CPU_ON
 	mov x1, x19
 	ldr x2, =ap_entry
+	ldr x9, =psci_smc	// conduit from the DTB
+	ldr w9, [x9]
+	cbz w9, 3f
+	smc #0
+	b 4f
+3:
 	hvc #0
+4:
 	bl ap_wait
 	add x19, x19, #1
 	b 1b

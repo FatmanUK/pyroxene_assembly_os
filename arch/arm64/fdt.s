@@ -1,7 +1,8 @@
 // Pyroxene arm64 FDT discovery: generic, print-free walks
 // over the DTB (every field big-endian — rev after each
 // load). fdt_early runs BEFORE con_init and fills the
-// discovery variables the console reads; on any failure
+// discovery variables the console, GIC code and PSCI
+// caller read; on any failure
 // the QEMU virt defaults preset in .data survive, so an
 // ELF debug boot without a DTB still runs (same RAM-base
 // fallback as mem.s). mem.s keeps its own single-purpose
@@ -15,6 +16,7 @@
 
 	.section .text
 	.global fdt_early, fdt_report, uart_base, uart_clk
+	.global gicd_base, gicc_base, psci_smc
 
 	.set T_BEGIN, 1
 	.set T_END, 2
@@ -43,6 +45,8 @@ fdt_early:
 	ldr x10, =fdt_str
 	str x9, [x10]
 	bl fdt_uart
+	bl fdt_gic
+	bl fdt_psci
 9:
 	ldp x29, x30, [sp], #16
 	ret
@@ -95,6 +99,46 @@ fdt_uart:		// pl011 base + clock -> the vars
 	str x9, [x10]
 9:
 	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+fdt_gic:		// GICv2 reg: GICD base, size, GICC
+	stp x29, x30, [sp, #-16]!	// base, size (u64s)
+	ldr x0, =c_gic
+	bl fdt_node
+	cbz x0, 9f
+	ldr x1, =p_reg
+	bl fdt_prop
+	cbz x0, 9f
+	cmp x1, #24		// need GICD base + GICC base
+	b.lo 9f
+	ldr x9, [x0]
+	rev x9, x9
+	ldr x10, =gicd_base
+	str x9, [x10]
+	ldr x9, [x0, #16]	// skip the GICD size
+	rev x9, x9
+	ldr x10, =gicc_base
+	str x9, [x10]
+9:
+	ldp x29, x30, [sp], #16
+	ret
+
+fdt_psci:		// conduit: "method" = "smc" or "hvc"
+	stp x29, x30, [sp, #-16]!
+	ldr x0, =c_psci
+	bl fdt_node
+	cbz x0, 9f
+	ldr x1, =p_method
+	bl fdt_prop
+	cbz x0, 9f
+	ldr x1, =s_smc
+	bl fdt_scmp
+	cbz w0, 9f
+	mov w9, #1
+	ldr x10, =psci_smc
+	str w9, [x10]
+9:
 	ldp x29, x30, [sp], #16
 	ret
 
@@ -302,6 +346,18 @@ fdt_report:		// the smoke proof: what was found
 	bl con_puthex
 	ldr x0, =f_nl
 	bl con_puts
+	ldr x0, =f_gicd
+	bl con_puts
+	ldr x9, =gicd_base
+	ldr x0, [x9]
+	bl con_puthex
+	ldr x0, =f_gicc
+	bl con_puts
+	ldr x9, =gicc_base
+	ldr x0, [x9]
+	bl con_puthex
+	ldr x0, =f_nl
+	bl con_puts
 	ldp x29, x30, [sp], #16
 	ret
 
@@ -317,6 +373,14 @@ p_clkfreq:
 	.asciz "clock-frequency"
 p_phandle:
 	.asciz "phandle"
+c_gic:	.asciz "arm,cortex-a15-gic"
+c_psci:
+	.asciz "arm,psci"
+p_method:
+	.asciz "method"
+s_smc:	.asciz "smc"
+f_gicd:	.asciz "PYROXENE DTB GIC d="
+f_gicc:	.asciz " c="
 f_uart:	.asciz "PYROXENE DTB UART base="
 f_clk:	.asciz " clk="
 f_nl:	.asciz "\r\n"
@@ -331,3 +395,9 @@ uart_base:
 	.quad 0x09000000	// QEMU virt defaults: an ELF
 uart_clk:
 	.quad 24000000		// debug boot has no DTB
+gicd_base:
+	.quad 0x08000000
+gicc_base:
+	.quad 0x08010000
+psci_smc:
+	.long 0			// 0 = hvc conduit
