@@ -1,0 +1,135 @@
+# Pyroxene real-hardware bring-up (IP-KVM)
+
+Written against the tree as of milestone 21, before any
+hardware exists, so the first board lands against a
+checklist instead of memory. Everything below QEMU proves
+is listed in `scripts/smoke.sh` / `scripts/prove.sh`; this
+document maps those assertions onto a physical machine and
+names every QEMU-only assumption that must be audited
+first.
+
+## 1. Boot media per path
+
+### BIOS x86 / amd64 (`build/<arch>/os.img`)
+
+```
+dd if=build/amd64/os.img of=/dev/sdX bs=512
+```
+
+The image is an MBR boot sector plus a fixed 32-sector
+kernel area, padded to 33 sectors. Known risks on real
+firmware:
+
+- The MBR reads the kernel with **INT 13h CHS** (function
+  02h). Real BIOSes may require LBA (function 42h) for USB
+  or large disks, and USB-HDD vs USB-FDD emulation changes
+  the geometry the BIOS reports. If the kernel area fails
+  to load, the LBA extension read is the first fix to try
+  (`arch/x86/boot.s`, `arch/amd64/boot.s`).
+- Some BIOSes refuse to boot an MBR without a partition
+  table. If the machine ignores the stick, add a dummy
+  partition entry to the boot sector (bytes 446-509 are
+  currently padding).
+- E820 is collected in real mode into the buffer at
+  0x4000 (`e820_collect` in the boot sectors). Real
+  firmware returns more and stranger entries than QEMU;
+  the 256-entry cap and the >=1 MiB largest-region pick
+  (`mem.s`) should hold, but verify the MEM lines.
+
+### UEFI amd64 / arm64 (the expected path on modern boards)
+
+FAT32 ESP layout, exactly as `build/<arch>/esp`:
+
+```
+EFI/BOOT/BOOTX64.EFI     (amd64: loader embedding the kernel)
+EFI/BOOT/BOOTAA64.EFI    (arm64: the dual Image+PE kernel.bin)
+```
+
+Copy the tree to a FAT-formatted USB stick and boot with
+Secure Boot **disabled** (the PEs are unsigned, and
+hand-written — a strict firmware PE parser is itself a
+risk; `llvm-readobj --file-headers` both PEs before
+blaming the board).
+
+- amd64: the loader translates the UEFI memory map into
+  E820 form (merging adjacent same-type regions). Real
+  firmware maps are even more fragmented than OVMF's —
+  the 256-entry cap should hold, but check the MEM lines
+  first if memory looks wrong.
+- arm64: the stub needs the **DTB config table**. ACPI-only
+  firmware (typical servers) does not publish one — that
+  needs either `acpi=off`-style firmware settings or an
+  ACPI memory/UART discovery path we have not written.
+
+### arm64 U-Boot
+
+`build/arm64/kernel.bin` carries a Linux Image header
+(text_offset 0x80000, magic "ARM\x64"):
+
+```
+tftpboot/load ... ${loadaddr} kernel.bin
+booti ${loadaddr} - ${fdtaddr}
+```
+
+U-Boot passes the DTB in x0 exactly like QEMU `-kernel`.
+The kernel links at 0x40080000: on a board whose RAM base
+is not 0x40000000 the link address must change
+(`KBASE` in the Makefile) — the kernel is not yet
+position-independent.
+
+## 2. Serial expectations
+
+The serial console is the only output and the only input.
+
+- x86/amd64: COM1 at I/O 0x3f8, programmed to 115200 8N1
+  by `con_init` (real hardware needs that init; QEMU
+  merely tolerates it). A board without legacy COM1 (most
+  modern amd64) needs a PCIe/MMIO UART port — not written.
+- arm64: PL011, 115200 8N1. **The divisor is hardcoded for
+  QEMU virt's 24 MHz UARTCLK** (IBRD 13 / FBRD 1 in
+  `arch/arm64/console.s`). REQUIRED pre-hardware change:
+  read the UART base and clock from the DTB
+  (`/pl011@.../clocks` -> fixed-clock frequency) instead
+  of assuming 0x09000000 / 24 MHz.
+- The IP-KVM's serial capture is the smoke log. Feed
+  keystrokes only after `pyx>` shows: bytes sent before
+  con_init die in its FIFO clear (same rule the smoke
+  feeder follows).
+
+## 3. QEMU-only assumptions to audit, by file
+
+| Assumption | Where | Hardware reality |
+|---|---|---|
+| PL011 at 0x09000000, 24 MHz | `arch/arm64/console.s` | read from DTB (required) |
+| GICv2 at 0x08000000/0x08010000 | `arch/arm64/irq.s` | read from DTB; a GICv3 board needs system-register GICC code |
+| PSCI on the HVC conduit | `arch/arm64/smp.s` | DTB `/psci` says HVC or SMC; firmware with EL3 uses SMC |
+| RAM base 0x40000000, kernel at +0x80000 | `arch/kernel.ld`, Makefile | board-specific KBASE |
+| LAPIC at 0xfee00000, PIT present | `arch/{x86,amd64}/irq.s` | standard on PCs; PIT may be absent on very new boards (use another calibration source) |
+| pc E820 shape, GiB-3 PCI hole RAM-free | `arch/amd64/vm.s` | real holes differ; the map trusts E820, only the hole PDE is hardcoded |
+| INIT/SIPI trampoline at 0x7000, mailbox 0x6f00 | `arch/amd64/{smp,tramp}.s` | standard MP startup; verify low RAM is actually free |
+| `-smp 4` and tick-based AP wait timeouts | `arch/*/smp.s` | counts degrade gracefully, but SMP x<n> lines will differ |
+| 33-sector raw disk read, CHS | boot sectors | may need LBA (section 1) |
+| TCG lacks PCID/INVPCID | commit history (M19) | real amd64 has both: PCID is pooled hardware work |
+
+## 4. IP-KVM workflow
+
+1. Power-cycle via the KVM, capture serial from reset.
+2. Expect, in order, the same checklist smoke asserts:
+   banner (`PYROXENE <ARCH> BOOT OK`), `MEM` map lines,
+   `TLB PGE/ASID OK`, `VM OK`, `PMM ... REUSE OK`,
+   `TICK OK`, `SMP x<n> OK`, `USER OK`, `ISOL OK`,
+   `SCHED OK`, `MP x<n> OK`, `REAP OK`, `RESPAWN OK`,
+   then the `pyx>` prompt.
+3. At the prompt, drive the property tests by hand (what
+   `prove.sh` feeds): `ticks` twice (monotonic), `poke` /
+   `peek` roundtrip in free memory, `peek` of the kernel's
+   first text bytes, `peek f0000000` (x86/amd64) for the
+   exact #PF dump, and finally `trap` for the deliberate
+   breakpoint dump.
+4. Any missing line: the feature list above names the file
+   that owns it; section 3 names the assumption most
+   likely broken.
+
+A first board should come up single-core (`SMP x1`-style
+degradation is already proven at `-smp 1`) before chasing
+MP lines.

@@ -89,6 +89,9 @@ build/<arch>/    outputs (gitignored)
 Project memory lives in `BOOTSTRAP.md` (state of play,
 golden code blocks, verification log) and `CLAUDE.md`
 (standing orders, architecture notes, accumulated traps).
+`docs/HARDWARE.md` is the real-hardware bring-up checklist
+(boot media, serial expectations, every QEMU-only
+assumption by file) for when the IP-KVM rig arrives.
 
 ## Conventions
 
