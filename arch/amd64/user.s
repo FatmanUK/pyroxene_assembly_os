@@ -1,10 +1,15 @@
 // Pyroxene amd64 user mode: kernel GDT (frees the kernel
-// from the boot sector's GDT) with ring-3 code/data laid
-// out for a future syscall/sysret STAR, plus a 64-bit TSS
-// (RSP0 for ring3->ring0 entry) and the syscall gate.
-// Syscalls use int $0x30 for now, uniform with x86 (the
-// CPU loads RSP0 from the TSS; no swapgs dance). ABI: nr
-// %rax, arg %rdi; 1=getticks -> %rax, 2=mark(n). mark
+// from the boot sector's GDT), per-CPU 64-bit TSSes (RSP0
+// for ring3->ring0 entry) and two syscall paths with one
+// ABI (nr %rax, arg %rdi; 1=getticks -> %rax, 2=mark(n)):
+// the int $0x30 gate (CPU loads RSP0 from the TSS) and
+// the syscall/sysret fast path — STAR picks kernel CS
+// 0x08 and sysret CS/SS from base 0x10 (the GDT was laid
+// out for this), LSTAR enters syscall_entry, SFMASK masks
+// IF/DF, and swapgs reaches this CPU's percpu slot for
+// the kernel rsp (syscall does not switch stacks). The
+// demo loop uses BOTH: getticks via syscall, mark via the
+// gate, so USER OK proves the two paths every boot. mark
 // increments cnt_a/cnt_b and prints the USER line once
 // both are nonzero. user_load copies the position-
 // independent task loops into one pmm page that vm_task
@@ -17,6 +22,7 @@
 	.section .text
 	.global user_init, sys_init, user_load, ufault
 	.global ucode, ucode_probe, gdtr
+	.global sys_fast_init, percpu
 
 user_init:
 	leaq tss(%rip), %rdi	// zero 4 TSSes (.bss is not
@@ -70,7 +76,71 @@ sys_init:
 	leaq sys_entry(%rip), %rax
 	call idt_set
 	movw $0xee00, idt + 0x30 * 16 + 4(%rip) // DPL3
+	xorl %edi, %edi		// BSP fast path (CPU 0)
+	jmp sys_fast_init
+
+sys_fast_init:			// syscall/sysret MSRs for
+	movl $0xc0000080, %ecx	// CPU %edi. EFER.SCE first.
+	rdmsr
+	orl $1, %eax
+	wrmsr
+	movl $0xc0000081, %ecx	// STAR: syscall CS 0x08,
+	xorl %eax, %eax		// sysret CS/SS from 0x10
+	movl $0x00100008, %edx	// (-> 0x23/0x1b at RPL3)
+	wrmsr
+	movl $0xc0000082, %ecx	// LSTAR: the entry point
+	leaq syscall_entry(%rip), %rax
+	movq %rax, %rdx
+	shrq $32, %rdx
+	wrmsr
+	movl $0xc0000084, %ecx	// SFMASK: enter with IF, DF
+	movl $0x600, %eax	// cleared
+	xorl %edx, %edx
+	wrmsr
+	movl $0xc0000102, %ecx	// KERNEL_GS_BASE: this CPU's
+	imulq $16, %rdi, %rax	// percpu slot for swapgs
+	leaq percpu(%rip), %rdx
+	addq %rdx, %rax
+	movq %rax, %rdx
+	shrq $32, %rdx
+	wrmsr
 	ret
+
+syscall_entry:			// rcx=rip r11=rflags; still
+	swapgs			// on the USER stack, IF off
+	movq %rsp, %gs:8	// (SFMASK) until sysret
+	movq %gs:0, %rsp	// this CPU's kernel rsp
+	pushq %gs:8		// user rsp
+	pushq %rcx		// user rip
+	pushq %r11		// user rflags
+	pushq %rbx		// same clobber contract as
+	pushq %rdx		// the gate path
+	pushq %rsi
+	pushq %rdi
+	pushq %r8
+	pushq %r9
+	pushq %r10
+	cmpq $1, %rax
+	jne 1f
+	movl ticks(%rip), %eax	// getticks
+	jmp 2f
+1:
+	cmpq $2, %rax
+	jne 2f
+	call sys_mark
+2:
+	popq %r10
+	popq %r9
+	popq %r8
+	popq %rdi
+	popq %rsi
+	popq %rdx
+	popq %rbx
+	popq %r11
+	popq %rcx
+	popq %rsp		// back to the user stack
+	swapgs
+	sysretq
 
 sys_entry:			// runs on the task's kernel
 	pushq %rbx		// stack via TSS.RSP0; IF off
@@ -123,9 +193,9 @@ user_load:			// task loops -> one pmm page
 // (uloop) or the kernel address to probe (uprobe — the
 // read must fault into ufault, proving isolation).
 uloop:
-	movq $1, %rax		// getticks
-	int $0x30
-	movq $2, %rax		// mark(%r12)
+	movq $1, %rax		// getticks: the fast path
+	syscall
+	movq $2, %rax		// mark(%r12): the gate path
 	movq %r12, %rdi
 	int $0x30
 	jmp uloop
@@ -207,6 +277,13 @@ isolf:	.long 0
 ucode:	.quad 0
 ucode_probe:
 	.quad 0
+
+	.section .data
+	.balign 8		// per CPU: kernel rsp0 at 0,
+percpu:	.quad 0, 0		// syscall scratch at 8
+	.quad 0, 0
+	.quad 0, 0
+	.quad 0, 0
 
 	.section .bss
 	.global tss

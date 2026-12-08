@@ -109,6 +109,8 @@ ap_entry:			// 64-bit, BSP tables, own stack
 	addl $0x28, %eax
 	ltr %ax
 	lidt idtr(%rip)		// shared IDT
+	movl %ecx, %edi		// my syscall/sysret MSRs
+	call sys_fast_init
 	lock incl cpu_count(%rip)
 	call lapic_init_ap	// own tick; scheduler takes
 	sti			// over at sched_start

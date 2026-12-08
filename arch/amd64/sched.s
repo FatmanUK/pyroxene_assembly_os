@@ -93,6 +93,10 @@ sched_pick:		// %rdi old sp, %esi cpu -> %rax new
 	leaq tss(%rip), %r10
 	addq %r9, %r10
 	movq %rax, 4(%r10)
+	imulq $16, %r8, %r9	// and its syscall kernel rsp
+	leaq percpu(%rip), %r10
+	addq %r9, %r10
+	movq %rax, (%r10)
 	leaq task_root(%rip), %rax	// its address space
 	movq (%rax,%rdx,8), %rax
 	movq %rax, %cr3

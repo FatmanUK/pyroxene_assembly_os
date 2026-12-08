@@ -1,7 +1,10 @@
-// Pyroxene x86 interrupts: 8259 PIC remapped to vectors
-// 0x20-0x2f, PIT channel 0 at 100 Hz on IRQ0. All IRQ
-// gates point at a spurious sink (a masked PIC can still
-// deliver spurious IRQ7); IRQ0 gets the tick handler.
+// Pyroxene x86 interrupts: LAPIC timer at 100 Hz on
+// vector 0x20, calibrated against a polled one-shot PIT —
+// the same scheme as amd64, so the 32-bit target shares
+// the hardware fidelity. Both 8259 PICs are remapped (any
+// spurious IRQ still lands on a sink gate at 0x20-0x2f)
+// and fully masked; TICK OK can only come from the LAPIC.
+// The SVR spurious vector is 0x2f, reusing the sink gate.
 // irq_wait: sti, sleep until 5 ticks, print the TICK line.
 
 	.code32
@@ -15,6 +18,7 @@
 	.set PIT_CMD, 0x43
 	.set PIT_CH0, 0x40
 	.set PIT_DIV, 11932	// 1193182 Hz / 100 Hz
+	.set LAPIC, 0xfee00000
 
 pic_init:
 	movb $0x11, %al		// ICW1: init, expect ICW4
@@ -31,24 +35,46 @@ pic_init:
 	movb $1, %al		// ICW4: 8086 mode
 	outb %al, $PICM_DAT
 	outb %al, $PICS_DAT
-	movb $0xfe, %al		// mask all but IRQ0
+	movb $0xff, %al		// mask everything: LAPIC only
 	outb %al, $PICM_DAT
-	movb $0xff, %al
 	outb %al, $PICS_DAT
 	ret
 
-pit_init:
-	movb $0x34, %al		// ch0, lo/hi, rate generator
+lapic_init:
+	movl $0x1b, %ecx	// IA32_APIC_BASE: ensure on
+	rdmsr
+	orl $0x800, %eax
+	wrmsr
+	movl $0x12f, LAPIC + 0xf0	// SVR: enable, 0x2f
+	movl $0xb, LAPIC + 0x3e0	// timer divide: by 1
+	call lapic_cal		// -> %eax counts per 10 ms
+	movl $0x20020, LAPIC + 0x320	// periodic, vec 0x20
+	movl %eax, LAPIC + 0x380	// TICR: starts it
+	ret
+
+lapic_cal:			// LAPIC counts per 10 ms
+	movb $0x30, %al		// PIT ch0 one-shot, lo/hi
 	outb %al, $PIT_CMD
 	movb $(PIT_DIV & 0xff), %al
 	outb %al, $PIT_CH0
 	movb $(PIT_DIV >> 8), %al
 	outb %al, $PIT_CH0
+	movl $0xffffffff, LAPIC + 0x380	// TICR: count down
+1:
+	movb $0, %al		// latch and read PIT ch0
+	outb %al, $PIT_CMD
+	inb $PIT_CH0, %al
+	movb %al, %cl
+	inb $PIT_CH0, %al
+	movb %al, %ch
+	cmpw $(PIT_DIV + 100), %cx	// wrapped: 10 ms over
+	jb 1b
+	movl LAPIC + 0x390, %eax	// TCCR: current count
+	notl %eax		// elapsed = -1 - current
 	ret
 
 irq_init:
 	call pic_init
-	call pit_init
 	movl $32, %ecx		// gates 32-47: spurious sink
 1:
 	movl $irq_spur, %eax
@@ -56,16 +82,16 @@ irq_init:
 	incl %ecx
 	cmpl $48, %ecx
 	jb 1b
-	movl $32, %ecx		// gate 32: PIT tick
+	movl $32, %ecx		// gate 32: LAPIC tick
 	movl $irq0_stub, %eax
 	call idt_set
+	call lapic_init
 	ret
 
 irq0_stub:
 	pusha			// full frame: switchable
 	incl ticks
-	movb $0x20, %al		// EOI to master PIC
-	outb %al, $PICM_CMD
+	movl $0, LAPIC + 0xb0	// LAPIC EOI
 	cmpl $0, sched_on
 	je 1f
 	movl %esp, %eax		// pick next slot (UP build

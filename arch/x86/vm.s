@@ -32,6 +32,10 @@ vm_init:
 	addl $4, %edi
 	addl $0x400000, %eax
 	loop 1b
+	// LAPIC MMIO: 4 MiB page at 0xfec00000 (PDE 1019,
+	// covers 0xfee00000) — uncached (PCD|PWT), kernel-
+	// only. MMIO must never be WB-cached on real hw.
+	movl $0xfec0009b, pd + 1019 * 4
 	movl %cr4, %eax
 	orl $0x10, %eax		// CR4.PSE
 	movl %eax, %cr4
