@@ -17,7 +17,8 @@ fail=0
 # has no SMP line).
 BASE=("PYROXENE MEM" "PYROXENE VM OK" "REUSE OK" \
 	"PYROXENE TICK OK" "PYROXENE USER OK" \
-	"PYROXENE SCHED OK" "pyx>" "PYROXENE TRAP")
+	"PYROXENE ISOL OK" "PYROXENE SCHED OK" \
+	"pyx>" "PYROXENE TRAP")
 
 # check NAME BANNER CMD... — feeds 'trap' to the shell on
 # stdin once the prompt shows in the log (bytes sent before

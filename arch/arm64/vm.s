@@ -2,25 +2,30 @@
 // 1 GiB L1 blocks from one .bss table (zeroed at runtime).
 // L1[0] is a device block (PL011 at 0x09000000, GIC at
 // 0x08000000); each GiB of discovered RAM gets a normal
-// write-back block, except that the first RAM GiB goes
-// through an L2 table so the 2 MiB at mem_base+2MiB (the
-// pmm region's start, where early allocations land) can be
-// EL0-RWX: a block writable at EL0 is never executable at
-// EL1 (VMSAv8), so the kernel's own blocks must stay
-// EL1-only. 4 KiB granule, T0SZ=25 (39-bit VA), TTBR1
-// disabled, IPS 40-bit (cortex-a57 limit). Enabling the
-// MMU also turns the D- and I-caches on. vm_test proves
-// the mapping by writing a magic to the last page.
+// write-back EL1-only block (the first RAM GiB through an
+// L2 table of 2 MiB blocks, ready to split further).
+// vm_task builds a per-task copy whose only EL0-visible
+// 4 KiB leaves are that task's own pages (an EL0-writable
+// page is EL1-PXN by the VMSAv8 rule — fine, the kernel
+// never executes there). Kernel tables live in .bss below
+// pstart; task tables are pmm pages at or above it — that
+// address test decides when a level must be copied.
+// 4 KiB granule, T0SZ=25 (39-bit VA), TTBR1 disabled, IPS
+// 40-bit (cortex-a57 limit). Enabling the MMU also turns
+// the D- and I-caches on. vm_test proves the mapping by
+// writing a magic to the last page.
 
 	.section .text
-	.global vm_init, vm_test
+	.global vm_init, vm_test, vm_task
 
 	// block descriptor: valid|block, AF; device AttrIdx 1
 	.set BLK_DEV, 0x405
 	// normal AttrIdx 0, inner shareable, AF
 	.set BLK_RAM, 0x701
-	// as BLK_RAM plus AP[1]: EL0 access (and EL1-PXN)
-	.set BLK_USR, 0x741
+	// 4 KiB page descriptors: EL1, EL0-RW, EL0-RO+exec
+	.set PG_EL1, 0x703
+	.set PG_URW, 0x743
+	.set PG_URO, 0x7c3
 	// MAIR: attr0 normal WBWA 0xff, attr1 device 0x00
 	.set MAIRV, 0xff
 	// TCR: T0SZ=25 IRGN0=1 ORGN0=1 SH0=3 TG0=4K EPD1
@@ -92,23 +97,141 @@ vm_map:				// fill L1 (and the one L2)
 	ldp x29, x30, [sp], #16
 	ret
 
-vm_map_l2:			// x13 GiB index, x11 mem_base,
-	lsl x15, x13, #30	// x14 l2 table
+vm_map_l2:			// x13 GiB index, x14 l2 table
+	lsl x15, x13, #30
 	mov x16, #0		// L2 index
 1:
 	lsl x17, x16, #21
 	add x17, x15, x17	// 2 MiB block address
 	ldr x10, =BLK_RAM
-	sub x18, x17, x11	// offset from mem_base:
-	cmp x18, #0x200000	// +2 MiB is the EL0 window
-	b.ne 2f
-	ldr x10, =BLK_USR
-2:
 	orr x17, x17, x10
 	str x17, [x14, x16, lsl #3]
 	add x16, x16, #1
 	cmp x16, #512
 	b.lo 1b
+	ret
+
+vm_task:		// x0 user stack page -> x0 root
+	stp x29, x30, [sp, #-16]!
+	stp x19, x20, [sp, #-16]!
+	mov x19, x0		// stack page
+	bl pmm_alloc		// root = kernel L1 copy
+	mov x20, x0
+	ldr x9, =l1
+	mov x10, x20
+	mov x11, #512
+1:
+	ldr x12, [x9], #8
+	str x12, [x10], #8
+	subs x11, x11, #1
+	b.ne 1b
+	mov x0, x20
+	ldr x9, =ucode
+	ldr x1, [x9]
+	mov x2, #PG_URO		// code: EL0 read-only+exec
+	bl vm_umap
+	mov x0, x20
+	mov x1, x19
+	mov x2, #PG_URW		// stack: EL0 read-write
+	bl vm_umap
+	mov x0, x20
+	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+vm_umap:		// x0 root, x1 page, x2 leaf bits:
+	stp x29, x30, [sp, #-16]!	// map page EL0-wards
+	stp x22, x23, [sp, #-16]!
+	stp x24, x25, [sp, #-16]!
+	stp x26, x27, [sp, #-16]!
+	mov x25, x1		// page
+	mov x26, x2		// leaf bits
+	lsr x9, x25, #30	// L1: table-copy or split the
+	and x9, x9, #511	// 1 GiB block to 2 MiB blocks
+	add x22, x0, x9, lsl #3
+	ldr x0, [x22]
+	and x9, x0, #3
+	cmp x9, #3
+	b.eq 1f
+	mov x23, #0x200000
+	mov x24, #BLK_RAM
+	bl vm_bsplit
+	b 2f
+1:
+	bl vm_tcopy
+2:
+	lsr x9, x25, #21	// L2: same, down to 4 KiB
+	and x9, x9, #511
+	add x22, x0, x9, lsl #3
+	ldr x0, [x22]
+	and x9, x0, #3
+	cmp x9, #3
+	b.eq 3f
+	mov x23, #0x1000
+	mov x24, #PG_EL1
+	bl vm_bsplit
+	b 4f
+3:
+	bl vm_tcopy
+4:
+	lsr x9, x25, #12	// L3 leaf
+	and x9, x9, #511
+	orr x10, x25, x26
+	str x10, [x0, x9, lsl #3]
+	ldp x26, x27, [sp], #16
+	ldp x24, x25, [sp], #16
+	ldp x22, x23, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+vm_tcopy:		// x0 table entry, x22 &slot: copy a
+	stp x29, x30, [sp, #-16]!	// kernel-owned table
+	stp x19, x20, [sp, #-16]!	// -> x0 private one
+	and x19, x0, #0x0000fffffffff000
+	ldr x9, =pstart
+	ldr x9, [x9]
+	cmp x19, x9
+	b.hs 2f
+	bl pmm_alloc
+	mov x20, x0
+	mov x9, x19
+	mov x10, x20
+	mov x11, #512
+1:
+	ldr x12, [x9], #8
+	str x12, [x10], #8
+	subs x11, x11, #1
+	b.ne 1b
+	orr x9, x20, #3
+	str x9, [x22]
+	mov x19, x20
+2:
+	mov x0, x19
+	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+vm_bsplit:		// x0 block entry, x22 &slot, x23
+	stp x29, x30, [sp, #-16]!	// step, x24 child
+	stp x19, x20, [sp, #-16]!	// bits -> x0 table
+	lsl x9, x23, #9		// block size = 512 * step
+	sub x9, x9, #1
+	bic x19, x0, x9		// block base
+	bl pmm_alloc
+	mov x20, x0
+	mov x10, x20
+	mov x11, #512
+1:
+	orr x12, x19, x24
+	str x12, [x10], #8
+	add x19, x19, x23
+	subs x11, x11, #1
+	b.ne 1b
+	orr x9, x20, #3
+	str x9, [x22]
+	mov x0, x20
+	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
 	ret
 
 vm_test:			// magic to the last RAM page

@@ -18,6 +18,7 @@ _start:
 	call vm_test
 	call pmm_init
 	call pmm_test
+	call user_load		// user code page (needs pmm)
 	call irq_init
 	call irq_wait
 	call smp_init		// no-op: x86 stays UP

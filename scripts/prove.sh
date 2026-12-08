@@ -21,7 +21,8 @@ bad() { echo "FAIL $1"; fail=1; }
 
 BASE=("PYROXENE MEM" "PYROXENE VM OK" "REUSE OK" \
 	"PYROXENE TICK OK" "PYROXENE USER OK" \
-	"PYROXENE SCHED OK" "pyx>" "PYROXENE TRAP")
+	"PYROXENE ISOL OK" "PYROXENE SCHED OK" \
+	"pyx>" "PYROXENE TRAP")
 
 # ---------------- static proofs ---------------------------
 

@@ -5,11 +5,17 @@
 // 129). ABI: nr %eax, arg %ebx; 1=getticks -> %eax,
 // 2=mark(n). mark increments cnt_a/cnt_b and prints the
 // USER line once both are nonzero, proving ring-3 tasks
-// reached the kernel through the gate.
+// reached the kernel through the gate. user_load copies
+// the position-independent task loops into one pmm page
+// that vm_task maps read-only+exec into each task's
+// address space; ufault contains a ring-3 fault: print
+// the ISOL line once, then park the task at ring 0 — the
+// kernel and the other tasks keep running.
 
 	.code32
 	.section .text
-	.global user_init, sys_init
+	.global user_init, sys_init, user_load, ufault
+	.global ucode, ucode_probe
 
 user_init:
 	movl $tss, %edi		// zero the TSS (.bss is not
@@ -58,6 +64,56 @@ sys_entry:			// runs on the task's kernel
 	popa
 	iret
 
+user_load:			// task loops -> one pmm page
+	pushl %edi
+	pushl %esi
+	call pmm_alloc
+	movl %eax, ucode
+	movl %eax, %edi
+	movl $uloop, %esi
+	movl $(uloop_end - uloop), %ecx
+	rep movsb
+	movl ucode, %eax
+	addl $(uprobe - uloop), %eax
+	movl %eax, ucode_probe
+	popl %esi
+	popl %edi
+	ret
+
+// Task loops, copied to the shared user code page:
+// PC-relative only. %esi (seeded) is the mark selector
+// (uloop) or the kernel address to probe (uprobe — the
+// read must fault into ufault, proving isolation).
+uloop:
+	movl $1, %eax		// getticks
+	int $0x30
+	movl $2, %eax		// mark(%esi)
+	movl %esi, %ebx
+	int $0x30
+	jmp uloop
+uprobe:
+	movl (%esi), %eax
+	jmp uprobe
+uloop_end:
+
+ufault:				// ring-3 fault: contain it
+	cmpl $0, isolf		// frame: [vec][err][eip][cs]
+	jne 1f			// [eflags][esp][ss]
+	movl $1, isolf
+	movl $i_ok, %esi
+	call con_puts
+1:
+	movl $upark, %eax
+	movl %eax, 8(%esp)	// eip: ring-0 park stub
+	movl $0x08, 12(%esp)	// cs: kernel
+	movl $0x202, 16(%esp)	// eflags: IF on (preemptible)
+	addl $8, %esp		// drop [vector][error]
+	iret			// same-CPL: esp/ss not popped
+
+upark:				// dead task: ring-0 idle
+	hlt
+	jmp upark
+
 sys_mark:			// %ebx: 0 -> cnt_a, else cnt_b
 	cmpl $0, %ebx
 	jne 1f
@@ -80,6 +136,7 @@ sys_mark:			// %ebx: 0 -> cnt_a, else cnt_b
 
 	.section .rodata
 u_ok:	.asciz "PYROXENE USER OK\r\n"
+i_ok:	.asciz "PYROXENE ISOL OK\r\n"
 
 	.section .data
 	.balign 8
@@ -93,6 +150,10 @@ gdt:	.quad 0
 gdtr:	.word 6 * 8 - 1
 	.long gdt
 umsg:	.long 0
+isolf:	.long 0
+ucode:	.long 0
+ucode_probe:
+	.long 0
 
 	.section .bss
 	.global tss

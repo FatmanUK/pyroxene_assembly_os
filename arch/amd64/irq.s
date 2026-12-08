@@ -115,7 +115,7 @@ irq0_stub:
 	leaq task_sp(%rip), %rcx
 	movq %rsp, (%rcx,%rdx,8)
 	incl %edx
-	cmpl $3, %edx
+	cmpl $4, %edx
 	jb 2f
 	xorl %edx, %edx
 2:
@@ -123,6 +123,9 @@ irq0_stub:
 	leaq kstack(%rip), %rax		// RSP0 for ring-3
 	movq (%rax,%rdx,8), %rax	// re-entry
 	movq %rax, tss + 4(%rip)
+	leaq task_root(%rip), %rax	// its address space
+	movq (%rax,%rdx,8), %rax
+	movq %rax, %cr3
 	movq (%rcx,%rdx,8), %rsp
 1:
 	popq %r15

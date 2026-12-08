@@ -114,6 +114,7 @@ p_ok:	.asciz " REUSE OK"
 p_nl:	.asciz "\r\n"
 
 	.section .data
+	.global pstart		// vm_task's table-owner test
 	.balign 8
 pstart:	.quad 0
 pcount:	.quad 0

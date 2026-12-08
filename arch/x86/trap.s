@@ -81,6 +81,8 @@ trap_init:
 
 trap_common:
 	// frame: [esp]=vector [esp+4]=error [esp+8]=eip
+	testb $3, 12(%esp)	// cs RPL3: a user fault is
+	jnz ufault		// contained, not fatal
 	movl $t_v, %esi
 	call con_puts
 	movl 0(%esp), %eax

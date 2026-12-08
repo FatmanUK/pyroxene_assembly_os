@@ -87,6 +87,8 @@ trap_init:
 
 trap_common:
 	// frame: [rsp]=vector [rsp+8]=error [rsp+16]=rip
+	testb $3, 24(%rsp)	// cs RPL3: a user fault is
+	jnz ufault		// contained, not fatal
 	leaq t_v(%rip), %rsi
 	call con_puts
 	movq 0(%rsp), %rax

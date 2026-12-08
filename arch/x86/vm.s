@@ -2,12 +2,15 @@
 // with 4 MiB PSE pages from one page directory in .bss
 // (zeroed at runtime — .bss is not in the loaded image).
 // PSE exists on every QEMU CPU model; 486-era hardware is
-// out of scope. vm_test proves the mapping by writing a
-// magic to the last page of RAM.
+// out of scope. The kernel map is supervisor-only; vm_task
+// builds a per-task PD copy whose 4 MiB PDE over the
+// task's user pages is split into a 4 KiB PT with U/S set
+// only on that task's own pages. vm_test proves the
+// mapping by writing a magic to the last page of RAM.
 
 	.code32
 	.section .text
-	.global vm_init, vm_test
+	.global vm_init, vm_test, vm_task, pd
 
 vm_init:
 	movl $pd, %edi		// zero the directory
@@ -23,8 +26,8 @@ vm_init:
 	xorl %eax, %eax		// physical address cursor
 1:
 	movl %eax, %edx
-	orl $0x87, %edx		// P | RW | US | PS (4 MiB;
-				// US: ring-3 tasks, user.s)
+	orl $0x83, %edx		// P | RW | PS (4 MiB,
+				// supervisor only)
 	movl %edx, (%edi)
 	addl $4, %edi
 	addl $0x400000, %eax
@@ -37,6 +40,76 @@ vm_init:
 	movl %cr0, %eax
 	orl $0x80000000, %eax	// CR0.PG
 	movl %eax, %cr0
+	ret
+
+vm_task:		// %ecx user stack page -> %eax root
+	pushl %ebp
+	pushl %ebx
+	pushl %edi
+	pushl %esi
+	movl %ecx, %ebx		// stack page
+	call pmm_alloc		// root = kernel PD copy
+	movl %eax, %ebp
+	movl %eax, %edi
+	movl $pd, %esi
+	movl $1024, %ecx
+	rep movsl
+	movl %ebp, %eax
+	movl ucode, %ecx
+	movl $0x05, %edx	// code: user read-only+exec
+	call vm_umap
+	movl %ebp, %eax
+	movl %ebx, %ecx
+	movl $0x07, %edx	// stack: user read-write
+	call vm_umap
+	movl %ebp, %eax
+	popl %esi
+	popl %edi
+	popl %ebx
+	popl %ebp
+	ret
+
+vm_umap:		// %eax root, %ecx page, %edx leaf
+	pushl %ebp	// flags: map page user-visible
+	pushl %ebx
+	pushl %esi
+	movl %ecx, %ebx		// page
+	movl %edx, %esi		// leaf flags
+	shrl $22, %ecx		// PDE index
+	leal (%eax,%ecx,4), %ebp
+	movl (%ebp), %eax
+	testl $0x80, %eax	// still a 4 MiB block?
+	jz 1f
+	call vm_split		// -> 4 KiB PT
+	movl %eax, (%ebp)
+1:
+	orl $7, (%ebp)		// U/S on the PDE; PTs decide
+	movl (%ebp), %eax
+	andl $0xfffff000, %eax
+	movl %ebx, %ecx
+	shrl $12, %ecx
+	andl $1023, %ecx
+	orl %esi, %ebx
+	movl %ebx, (%eax,%ecx,4)
+	popl %esi
+	popl %ebx
+	popl %ebp
+	ret
+
+vm_split:		// %eax 4 MiB PDE -> %eax 4 KiB PT
+	pushl %ebx	// (supervisor entries)
+	andl $0xffc00000, %eax
+	movl %eax, %ebx		// block base
+	call pmm_alloc
+	orl $3, %ebx		// P | RW, supervisor
+	movl %eax, %edx
+	movl $1024, %ecx
+1:
+	movl %ebx, (%edx)
+	addl $4, %edx
+	addl $0x1000, %ebx
+	loop 1b
+	popl %ebx
 	ret
 
 vm_test:			// magic to the last RAM page

@@ -30,11 +30,11 @@ trap_common:
 	b 1b
 
 el0_sync:			// EL0 sync: SVC -> syscall,
-	mrs x9, esr_el1		// anything else -> dump
-	lsr x9, x9, #26
-	cmp x9, #0x15		// EC 0x15: SVC from AArch64
+	mrs x9, esr_el1		// anything else is a user
+	lsr x9, x9, #26		// fault — contained, not
+	cmp x9, #0x15		// fatal (EC 0x15: SVC a64)
 	b.eq sys_call
-	b trap_common
+	b ufault
 
 // One 128-byte vector slot branching to \h.
 .macro VENT h

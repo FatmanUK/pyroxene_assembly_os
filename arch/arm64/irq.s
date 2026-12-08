@@ -114,11 +114,18 @@ irq_body:			// ack, tick, rearm, switch
 	mov x12, sp
 	str x12, [x11, x10, lsl #3]
 	add w10, w10, #1
-	cmp w10, #3
+	cmp w10, #4
 	b.lo 2f
 	mov w10, #0
 2:
 	str w10, [x9]
+	ldr x12, =task_root	// its address space
+	ldr x13, [x12, x10, lsl #3]
+	msr ttbr0_el1, x13
+	isb
+	tlbi vmalle1		// no ASIDs yet: flush
+	dsb ish
+	isb
 	ldr x12, [x11, x10, lsl #3]
 	mov sp, x12
 1:

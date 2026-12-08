@@ -6,11 +6,17 @@
 // CPU loads RSP0 from the TSS; no swapgs dance). ABI: nr
 // %rax, arg %rdi; 1=getticks -> %rax, 2=mark(n). mark
 // increments cnt_a/cnt_b and prints the USER line once
-// both are nonzero.
+// both are nonzero. user_load copies the position-
+// independent task loops into one pmm page that vm_task
+// maps read-only+exec into each task's address space;
+// ufault contains a ring-3 fault: print the ISOL line
+// once, then park the task at ring 0 — the kernel and the
+// other tasks keep running.
 
 	.code64
 	.section .text
-	.global user_init, sys_init
+	.global user_init, sys_init, user_load, ufault
+	.global ucode, ucode_probe
 
 user_init:
 	leaq tss(%rip), %rdi	// zero the TSS (.bss is not
@@ -76,6 +82,59 @@ sys_entry:			// runs on the task's kernel
 	popq %rbx
 	iretq
 
+user_load:			// task loops -> one pmm page
+	pushq %rdi
+	pushq %rsi
+	call pmm_alloc
+	movq %rax, ucode(%rip)
+	movq %rax, %rdi
+	leaq uloop(%rip), %rsi
+	movl $(uloop_end - uloop), %ecx
+	rep movsb
+	movq ucode(%rip), %rax
+	addq $(uprobe - uloop), %rax
+	movq %rax, ucode_probe(%rip)
+	popq %rsi
+	popq %rdi
+	ret
+
+// Task loops, copied to the shared user code page:
+// PC-relative only. %r12 (seeded) is the mark selector
+// (uloop) or the kernel address to probe (uprobe — the
+// read must fault into ufault, proving isolation).
+uloop:
+	movq $1, %rax		// getticks
+	int $0x30
+	movq $2, %rax		// mark(%r12)
+	movq %r12, %rdi
+	int $0x30
+	jmp uloop
+uprobe:
+	movq (%r12), %rax
+	jmp uprobe
+uloop_end:
+
+ufault:				// ring-3 fault: contain it
+	cmpl $0, isolf(%rip)	// frame: [vec][err][rip][cs]
+	jne 1f			// [rflags][rsp][ss]
+	movl $1, isolf(%rip)
+	leaq i_ok(%rip), %rsi
+	call con_puts
+1:
+	leaq upark(%rip), %rax
+	movq %rax, 16(%rsp)	// rip: ring-0 park stub
+	movq $0x08, 24(%rsp)	// cs: kernel
+	movq $0x202, 32(%rsp)	// rflags: IF on (preemptible)
+	leaq 16(%rsp), %rax	// rsp: reuse this kstack
+	movq %rax, 40(%rsp)
+	movq $0x10, 48(%rsp)	// ss: kernel
+	addq $16, %rsp		// drop [vector][error]
+	iretq
+
+upark:				// dead task: ring-0 idle
+	hlt
+	jmp upark
+
 sys_mark:			// %rdi: 0 -> cnt_a, else cnt_b
 	testq %rdi, %rdi
 	jnz 1f
@@ -98,6 +157,7 @@ sys_mark:			// %rdi: 0 -> cnt_a, else cnt_b
 
 	.section .rodata
 u_ok:	.asciz "PYROXENE USER OK\r\n"
+i_ok:	.asciz "PYROXENE ISOL OK\r\n"
 
 	.section .data
 	.balign 8
@@ -112,6 +172,11 @@ gdt:	.quad 0
 gdtr:	.word 7 * 8 - 1
 	.quad gdt
 umsg:	.long 0
+isolf:	.long 0
+	.balign 8
+ucode:	.quad 0
+ucode_probe:
+	.quad 0
 
 	.section .bss
 	.global tss
