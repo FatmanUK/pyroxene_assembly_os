@@ -16,7 +16,7 @@ pmm_init:
 	movq %rax, pstart(%rip)
 	movq best_base(%rip), %rdx
 	addq best_len(%rip), %rdx
-	movq $0x100000000, %rcx	// vm map cap
+	movq $64 << 30, %rcx	// the vm.s VM_GIBS map cap
 	cmpq %rcx, %rdx
 	jbe 1f
 	movq %rcx, %rdx

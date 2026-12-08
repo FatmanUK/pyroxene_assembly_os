@@ -149,6 +149,13 @@ matrix() {
 	chk uefi-amd64-3G "${BASE[@]}" "${MP4[@]}"
 	run uefi-arm64-3G feed_trap $Q_UARM -smp 4 -m 3G
 	chk uefi-arm64-3G "${BASE[@]}" "${MP4[@]}"
+	# RAM above 4 GiB: pmm lives in the high region
+	run amd64-6G feed_trap $Q_A64 -smp 4 -m 6G
+	chk amd64-6G "${BASE[@]}" "${MP4[@]}"
+	run arm64-6G feed_trap $Q_ARM -smp 4 -m 6G
+	chk arm64-6G "${BASE[@]}" "${MP4[@]}"
+	run uefi-amd64-6G feed_trap $Q_UA64 -smp 4 -m 6G
+	chk uefi-amd64-6G "${BASE[@]}" "${MP4[@]}"
 }
 
 # ---------------- shell property tests --------------------
@@ -202,6 +209,16 @@ vprops() {		# vprops NAME HEXWIDTH KERNEL.BIN
 	echo "PASS $name"
 }
 
+feed_high() {			# poke/peek above 4 GiB
+	wait_prompt || return
+	sleep 0.2
+	printf 'poke 140000000 cafef00d\r'
+	sleep 0.3
+	printf 'peek 140000000\r'
+	sleep 0.3
+	printf 'trap\r'
+}
+
 props() {
 	KPEEK=8000
 	run props-x86 feed_props $Q_X86
@@ -211,6 +228,9 @@ props() {
 	KPEEK=40080000
 	run props-arm64 feed_props $Q_ARM -smp 4
 	vprops props-arm64 16 build/arm64/kernel.bin
+	# amd64 roundtrip at 5 GiB (-m 6G: RAM 4-10 GiB)
+	run high-amd64 feed_high $Q_A64 -smp 4 -m 6G
+	chk high-amd64 "00000000cafef00d" "PYROXENE TRAP"
 }
 
 # ---------------- negative tests --------------------------

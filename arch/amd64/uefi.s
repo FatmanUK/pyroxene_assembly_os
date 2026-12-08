@@ -16,7 +16,9 @@
 	.global _start
 
 	.set BUFSZ, 0x4000	// memory-map scratch size
-	.set EMAX, 120		// E820 entry cap at 0x4008
+	.set EMAX, 256		// E820 entry cap at 0x4008
+				// (ends 0x5808, below the
+				// 0x6f00 SMP mailbox)
 
 _start:
 	.ascii "MZ"
@@ -95,16 +97,16 @@ efi_main:			// rcx handle, rdx SystemTable
 	movl $0x8000, %eax
 	jmp *%rax
 
-e820_fill:			// UEFI map -> E820 at 0x4000
-	leaq mapbuf(%rip), %rsi
-	movq mapsz(%rip), %rcx
-	xorl %ebx, %ebx		// entry count
-	movl $0x4008, %edi
+e820_fill:			// UEFI map -> E820 at 0x4000.
+	leaq mapbuf(%rip), %rsi	// Adjacent same-type regions
+	movq mapsz(%rip), %rcx	// merge: UEFI maps are so
+	xorl %ebx, %ebx		// fragmented that the >4 GiB
+	movl $0x4008, %edi	// RAM fell off a raw-copy cap
 1:
 	cmpq descsz(%rip), %rcx
-	jb 4f
+	jb 6f
 	cmpl $EMAX, %ebx
-	jae 4f
+	jae 6f
 	movl $2, %r8d		// E820 reserved, unless...
 	movl (%rsi), %eax	// EFI type: loader/boot-
 	cmpl $7, %eax		// services/conventional are
@@ -117,18 +119,30 @@ e820_fill:			// UEFI map -> E820 at 0x4000
 	movl $1, %r8d		// E820 usable
 3:
 	movq 8(%rsi), %rax	// PhysicalStart
-	movq %rax, (%rdi)
-	movq 24(%rsi), %rax	// NumberOfPages
-	shlq $12, %rax
-	movq %rax, 8(%rdi)
+	movq 24(%rsi), %rdx	// NumberOfPages -> bytes
+	shlq $12, %rdx
+	testl %ebx, %ebx	// merge into the previous
+	jz 4f			// entry when contiguous and
+	cmpl %r8d, -8(%rdi)	// same type
+	jne 4f
+	movq -24(%rdi), %r9
+	addq -16(%rdi), %r9
+	cmpq %rax, %r9
+	jne 4f
+	addq %rdx, -16(%rdi)
+	jmp 5f
+4:
+	movq %rax, (%rdi)	// append
+	movq %rdx, 8(%rdi)
 	movl %r8d, 16(%rdi)
 	movl $0, 20(%rdi)
 	addq $24, %rdi
 	incl %ebx
+5:
 	addq descsz(%rip), %rsi
 	subq descsz(%rip), %rcx
 	jmp 1b
-4:
+6:
 	movl %ebx, 0x4000	// entry count
 	ret
 

@@ -1,8 +1,14 @@
 // Pyroxene amd64 paging: replace the boot sector's 2 MiB
 // identity map with fresh tables in .bss (zeroed at
 // runtime — .bss is not in the loaded image): pml4 ->
-// pdpt -> four PDs of 2 MiB pages, identity mapping
-// discovered RAM up to a documented 4 GiB cap. The kernel
+// pdpt -> one PD of 2 MiB pages per GiB of discovered RAM
+// from a 64-entry pool (a documented 64 GiB cap; the pool
+// is bss, so it costs RAM, not image bytes — _end must
+// stay below the 0x80000 EBDA line). GiB 3 (0xc0000000-
+// 0xffffffff) is the PCI/MMIO hole on pc machines: it
+// gets no RAM blocks, only the LAPIC PDE; QEMU's E820
+// never puts usable RAM there, and RAM above 4 GiB starts
+// at 0x100000000. The kernel
 // map is supervisor-only; vm_task builds a per-task copy
 // whose only user-visible (U/S) leaves are that task's
 // own pages (U/S is ANDed across levels). Kernel tables
@@ -16,17 +22,19 @@
 	.section .text
 	.global vm_init, vm_test, vm_task, pml4
 
+	.set VM_GIBS, 64	// identity-map cap, in GiB
+
 vm_init:
-	leaq pml4(%rip), %rdi	// zero all six table pages
+	leaq pml4(%rip), %rdi	// zero every table page
 	xorl %eax, %eax
-	movl $(6 * 4096 / 8), %ecx
+	movl $((2 + VM_GIBS) * 4096 / 8), %ecx
 	rep stosq
 	leaq pdpt(%rip), %rax
 	orq $3, %rax		// P | RW (supervisor only)
 	movq %rax, pml4(%rip)
 	movq best_base(%rip), %rdx
 	addq best_len(%rip), %rdx
-	movq $0x100000000, %rax	// 4 GiB map cap
+	movq $VM_GIBS << 30, %rax	// map cap
 	cmpq %rax, %rdx
 	jbe 1f
 	movq %rax, %rdx
@@ -46,30 +54,41 @@ vm_init:
 	ret
 
 vm_fill:			// %rdx = 2 MiB entry count
-	leaq pds(%rip), %rdi	// current PD cursor
+	leaq pds(%rip), %r11	// PD pool cursor
 	leaq pdpt(%rip), %r9
-	xorl %ecx, %ecx		// pdpt index
-	xorq %rax, %rax		// physical address cursor
+	xorl %ecx, %ecx		// GiB index
 1:
-	movq %rdi, %r8		// pdpt[rcx] = this PD
+	testq %rdx, %rdx
+	jz 4f
+	cmpl $VM_GIBS, %ecx
+	jae 4f
+	movq $512, %r10		// entries this GiB
+	cmpq %r10, %rdx
+	jae 2f
+	movq %rdx, %r10
+2:
+	subq %r10, %rdx
+	cmpl $3, %ecx		// GiB 3 = the PCI hole: no
+	je 3f			// RAM blocks (LAPIC above)
+	movq %r11, %r8		// pdpt[rcx] = this pool PD
 	orq $3, %r8		// P | RW (supervisor only)
 	movq %r8, (%r9,%rcx,8)
-	movl $512, %r10d	// entries in this PD
-2:
+	movq %rcx, %rax		// physical cursor
+	shlq $30, %rax
+	movq %r11, %rdi
+5:
 	movq %rax, %r8
 	orq $0x83, %r8		// P | RW | PS (2 MiB,
-				// supervisor only)
-	movq %r8, (%rdi)
+	movq %r8, (%rdi)	// supervisor only)
 	addq $8, %rdi
 	addq $0x200000, %rax
-	decq %rdx
-	jz 3f
-	decl %r10d
-	jnz 2b
-	incl %ecx
-	cmpl $4, %ecx
-	jb 1b
+	decq %r10
+	jnz 5b
 3:
+	addq $4096, %r11	// GiB 3 keeps its pool PD
+	incl %ecx		// (the LAPIC PDE lives there)
+	jmp 1b
+4:
 	ret
 
 vm_task:		// %rdi user stack page -> %rax root
@@ -176,7 +195,7 @@ vm_split:		// %rdi PD, %rcx index: 2 MiB block
 vm_test:			// magic to the last RAM page
 	movq best_base(%rip), %rax
 	addq best_len(%rip), %rax
-	movq $0x100000000, %rdx
+	movq $VM_GIBS << 30, %rdx	// map cap
 	cmpq %rdx, %rax
 	jbe 1f
 	movq %rdx, %rax
@@ -197,4 +216,5 @@ v_ok:	.asciz "PYROXENE VM OK\r\n"
 	.balign 4096
 pml4:	.skip 4096
 pdpt:	.skip 4096
-pds:	.skip 4 * 4096
+pds:	.skip VM_GIBS * 4096	// one PD per GiB (bss: RAM,
+				// not image bytes)
