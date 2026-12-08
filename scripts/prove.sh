@@ -1,0 +1,243 @@
+#!/usr/bin/env bash
+# Pyroxene proving harness: deterministic assertions beyond
+# the smoke test's happy path. Four layers: static proofs
+# over the built artifacts and sources, a boot matrix (RAM
+# sizes and CPU counts across BIOS and UEFI), shell-driven
+# property tests (tick monotonicity, poke/peek roundtrip,
+# kernel text vs the ELF bytes), and negative tests (an
+# unmapped access must produce the exact trap dump, not
+# silence). A harness proves only the invariants it checks;
+# grow it with every feature.
+
+set -u
+cd "$(dirname "$0")/.."
+
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+fail=0
+log=""
+
+bad() { echo "FAIL $1"; fail=1; }
+
+BASE=("PYROXENE MEM" "PYROXENE VM OK" "REUSE OK" \
+	"PYROXENE TICK OK" "PYROXENE USER OK" \
+	"PYROXENE SCHED OK" "pyx>" "PYROXENE TRAP")
+
+# ---------------- static proofs ---------------------------
+
+st() { stat -c %s "$1"; }
+hx() { od -A n -t x1 -j "$2" -N "$3" "$1" | tr -d ' \n'; }
+
+static_checks() {
+	local f viol
+	for f in build/x86/boot.bin build/amd64/boot.bin; do
+		[ "$(st $f)" = 512 ] || bad "$f: not 512 bytes"
+		[ "$(hx $f 510 2)" = 55aa ] || bad "$f: no 0xaa55"
+	done
+	for f in build/x86/os.img build/amd64/os.img; do
+		[ "$(st $f)" = 16896 ] || bad "$f: image size"
+	done
+	f=build/arm64/kernel.bin
+	[ "$(hx $f 0 2)" = 4d5a ] || bad "$f: no MZ"
+	[ "$(hx $f 56 4)" = 41524d64 ] || bad "$f: no ARM64"
+	for f in build/amd64/esp/EFI/BOOT/BOOTX64.EFI \
+		build/arm64/esp/EFI/BOOT/BOOTAA64.EFI; do
+		llvm-readobj --file-headers "$f" > "$out/pe" \
+			2>&1 || bad "$f: PE unparsable"
+		grep -q 'Subsystem.*EFI_APPLICATION' "$out/pe" \
+			|| bad "$f: not an EFI application"
+	done
+	# style: <=70 columns at 8-char tabs; string lines and
+	# comment-only lines are exempt (RULES.md)
+	viol=$(for f in arch/*/*.s arch/*.ld; do
+		expand -t8 "$f" | awk -v F="$f" \
+		'length > 70 && !/"/ && $1 !~ /^(\/[*\/]|\*)/ \
+			{ print F ":" FNR }'
+	done)
+	[ -z "$viol" ] || bad "columns: $viol"
+	echo "PASS static"
+}
+
+# ---------------- boot driving ----------------------------
+
+wait_prompt() {
+	local i
+	for i in $(seq 1 300); do
+		grep -q "pyx>" "$log" 2>/dev/null && return 0
+		sleep 0.2
+	done
+	return 1
+}
+
+feed_trap() {
+	wait_prompt || return
+	sleep 0.2
+	printf 'trap\r'
+}
+
+# run NAME FEEDER QEMU... — FEEDER's stdout is the guest's
+# stdin; it can read $log for cues. Ends when the trap dump
+# shows or QEMU dies.
+run() {
+	local name=$1 feeder=$2
+	shift 2
+	log="$out/$name.log"
+	: > "$log"
+	( $feeder ) | "$@" > "$log" 2>&1 &
+	local pid=$! i
+	for i in $(seq 1 600); do
+		grep -q "PYROXENE TRAP" "$log" && break
+		kill -0 "$pid" 2>/dev/null || break
+		sleep 0.1
+	done
+	kill "$pid" 2>/dev/null
+	wait "$pid" 2>/dev/null
+}
+
+chk() {			# chk NAME WANT... against its log
+	local name=$1 w missing=""
+	shift
+	for w in "$@"; do
+		grep -q "$w" "$out/$name.log" || \
+			missing="$missing '$w'"
+	done
+	if [ -z "$missing" ]; then
+		echo "PASS $name"
+	else
+		bad "$name: missing$missing"
+	fi
+}
+
+Q_X86="qemu-system-i386 -display none -serial stdio \
+	-no-reboot -drive format=raw,file=build/x86/os.img"
+Q_A64="qemu-system-x86_64 -display none -serial stdio \
+	-no-reboot -drive format=raw,file=build/amd64/os.img"
+Q_ARM="qemu-system-aarch64 -M virt -cpu cortex-a57 \
+	-display none -serial stdio \
+	-kernel build/arm64/kernel.bin"
+Q_UA64="qemu-system-x86_64 -display none -serial stdio \
+	-no-reboot -drive \
+	if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+	-drive if=pflash,format=raw,file=build/amd64/OVMF_VARS.fd \
+	-drive format=raw,file=fat:rw:build/amd64/esp"
+Q_UARM="qemu-system-aarch64 -M virt,acpi=off -cpu cortex-a57 \
+	-display none -serial stdio \
+	-bios /usr/share/qemu-efi-aarch64/QEMU_EFI.fd \
+	-drive format=raw,file=fat:rw:build/arm64/esp"
+
+matrix() {
+	local m
+	for m in 512M 3G; do
+		run x86-$m feed_trap $Q_X86 -m $m
+		chk x86-$m "${BASE[@]}"
+		run amd64-$m feed_trap $Q_A64 -smp 4 -m $m
+		chk amd64-$m "${BASE[@]}" "PYROXENE SMP x4 OK"
+		run arm64-$m feed_trap $Q_ARM -smp 4 -m $m
+		chk arm64-$m "${BASE[@]}" "PYROXENE SMP x4 OK"
+	done
+	# single CPU: bring-up must time out gracefully
+	run amd64-up feed_trap $Q_A64 -smp 1
+	chk amd64-up "${BASE[@]}" "PYROXENE SMP x1 OK"
+	run arm64-up feed_trap $Q_ARM -smp 1
+	chk arm64-up "${BASE[@]}" "PYROXENE SMP x1 OK"
+	# UEFI with non-default RAM
+	run uefi-amd64-3G feed_trap $Q_UA64 -smp 4 -m 3G
+	chk uefi-amd64-3G "${BASE[@]}" "PYROXENE SMP x4 OK"
+	run uefi-arm64-3G feed_trap $Q_UARM -smp 4 -m 3G
+	chk uefi-arm64-3G "${BASE[@]}" "PYROXENE SMP x4 OK"
+}
+
+# ---------------- shell property tests --------------------
+
+# ticks twice (monotonic), poke/peek roundtrip in free pmm
+# space (64 pages past the PMM test's page c), peek of the
+# kernel's first text bytes, then the deliberate trap.
+feed_props() {
+	wait_prompt || return
+	sleep 0.2
+	printf 'ticks\r'
+	sleep 0.5
+	printf 'ticks\r'
+	sleep 0.3
+	local c s
+	c=$(grep -ao 'c=[0-9a-f]*' "$log" | head -1 | cut -c3-)
+	s=$(( 0x$c + 0x10000 ))
+	printf 'poke %x deadbeef\r' $s
+	sleep 0.3
+	printf 'peek %x\r' $s
+	sleep 0.3
+	printf 'peek %s\r' "$KPEEK"
+	sleep 0.3
+	printf 'trap\r'
+}
+
+vprops() {		# vprops NAME HEXWIDTH KERNEL.BIN
+	local name=$1 w=$2 kbin=$3 exp
+	local vals
+	mapfile -t vals < <(grep -aoE "^[0-9a-f]{$w}" \
+		"$out/$name.log")
+	if [ "${#vals[@]}" -lt 4 ]; then
+		bad "$name: expected 4 values, got ${#vals[@]}"
+		return
+	fi
+	[ $((16#${vals[1]})) -gt $((16#${vals[0]})) ] || \
+		bad "$name: ticks not monotonic"
+	case ${vals[2]} in
+	*deadbeef) ;;
+	*) bad "$name: poke/peek roundtrip" ;;
+	esac
+	if [ "$w" = 8 ]; then
+		exp=$(od -A n -t x4 -N 4 "$kbin" | tr -d ' ')
+	else
+		exp=$(od -A n -t x8 -N 8 "$kbin" | tr -d ' ')
+	fi
+	[ "${vals[3]}" = "$exp" ] || \
+		bad "$name: kernel text readback"
+	grep -q "PYROXENE TRAP" "$out/$name.log" || \
+		bad "$name: no trap dump"
+	echo "PASS $name"
+}
+
+props() {
+	KPEEK=8000
+	run props-x86 feed_props $Q_X86
+	vprops props-x86 8 build/x86/kernel.bin
+	run props-amd64 feed_props $Q_A64 -smp 4
+	vprops props-amd64 16 build/amd64/kernel.bin
+	KPEEK=40080000
+	run props-arm64 feed_props $Q_ARM -smp 4
+	vprops props-arm64 16 build/arm64/kernel.bin
+}
+
+# ---------------- negative tests --------------------------
+
+feed_neg() {
+	wait_prompt || return
+	sleep 0.2
+	printf 'peek %s\r' "$NADDR"
+}
+
+negative() {
+	# an unmapped access must fault into the exact dump:
+	# x86/amd64 #PF is vector 0xe; arm64 is a level-1
+	# translation fault from EL1 (ESR 0x96000005)
+	NADDR=f0000000
+	run neg-x86 feed_neg $Q_X86
+	chk neg-x86 "PYROXENE TRAP v=0000000e"
+	run neg-amd64 feed_neg $Q_A64 -smp 4
+	chk neg-amd64 "PYROXENE TRAP v=000000000000000e"
+	NADDR=200000000
+	run neg-arm64 feed_neg $Q_ARM -smp 4
+	chk neg-arm64 "esr=0000000096000005"
+	# the deliberate trap values, exact, from the matrix
+	chk x86-512M "TRAP v=00000003"
+	chk amd64-512M "TRAP v=0000000000000003"
+	chk arm64-512M "esr=00000000f2000000"
+}
+
+static_checks
+matrix
+props
+negative
+
+exit $fail

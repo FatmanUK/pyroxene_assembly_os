@@ -38,7 +38,7 @@ KBASE_arm64	:= 0x40080000
 
 .PHONY: all amd64 arm64 x86 uefi-amd64 uefi-arm64 \
 	run-amd64 run-arm64 run-x86 \
-	run-uefi-amd64 run-uefi-arm64 smoke clean
+	run-uefi-amd64 run-uefi-arm64 smoke prove clean
 
 # Keep chained pattern-rule intermediates; the ELFs are
 # wanted for debugging (gdb symbol files).
@@ -144,6 +144,9 @@ run-uefi-arm64: uefi-arm64
 
 smoke: all
 	./scripts/smoke.sh
+
+prove: all
+	./scripts/prove.sh
 
 clean:
 	rm -rf $(B)
