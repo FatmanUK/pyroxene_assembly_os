@@ -6,7 +6,7 @@
 // timer. irq_wait: wfi until 5 ticks, print the TICK line.
 
 	.section .text
-	.global irq_init, irq_handler, irq_wait
+	.global irq_init, irq_handler, irq_wait, irq_resume
 
 	.set GICD, 0x08000000
 	.set GICC, 0x08010000
@@ -60,7 +60,8 @@ irq_handler:
 	mrs x0, sp_el0		// EL0 tasks: user stack
 	str x0, [sp, #264]
 	bl irq_body
-	ldp x0, x1, [sp, #248]
+irq_resume:			// also ufault's exit: restore
+	ldp x0, x1, [sp, #248]	// the picked frame
 	msr elr_el1, x0
 	msr spsr_el1, x1
 	ldr x0, [sp, #264]

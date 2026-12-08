@@ -18,7 +18,7 @@
 
 	.section .text
 	.global sched_init, sched_start, sched_check
-	.global sched_pick, mp_check
+	.global sched_pick, sched_exit, mp_check, reap_check
 
 sched_init:
 	stp x29, x30, [sp, #-16]!
@@ -40,6 +40,10 @@ sched_init:
 	ldr x20, [x9]
 	mov x21, #1
 	bl mktask
+	ldr x9, =pmm_used	// the reap proof's baseline:
+	ldr x10, [x9]		// task C's pages
+	ldr x9, =reap_base
+	str x10, [x9]
 	mov x19, #3		// task C: probe kernel data
 	ldr x9, =ucode_probe
 	ldr x20, [x9]
@@ -93,6 +97,7 @@ sched_pick:
 	ldr x6, =state
 	mov w7, #1
 	str w7, [x6, x3, lsl #2]
+pick_scan:
 2:
 	add w3, w3, #1		// scan for the next READY
 	cmp w3, #7		// (terminates: ours is READY)
@@ -115,17 +120,45 @@ sched_pick:
 	stlr wzr, [x9]		// off the old stack: unlock
 	ret
 
+// The dying task's exit: sched_pick without the save — the
+// old slot goes ZOMBIE and its sp is lost (the reaper
+// frees the kstack later). Stack-free; the caller sets x30
+// to the resume point (irq_resume restores the frame at
+// the new SP and erets). Leaves slock held until off the
+// old stack, like sched_pick.
+sched_exit:
+	mrs x1, mpidr_el1
+	and x1, x1, #0xff
+	ldr x9, =slock
+1:
+	ldaxr w10, [x9]
+	cbnz w10, 1b
+	mov w10, #1
+	stxr w11, w10, [x9]
+	cbnz w11, 1b
+	ldr x2, =cur
+	ldr w3, [x2, x1, lsl #2]
+	ldr x6, =state
+	mov w7, #3		// ZOMBIE: reapable, never
+	str w7, [x6, x3, lsl #2]	// picked again (the
+	b pick_scan		// scan wants READY; main/A/B
+				// keep >= 1)
+
 mktask:			// x19 slot, x20 entry, x21 reg
 	stp x29, x30, [sp, #-16]!	// seed: build one
 	stp x22, x23, [sp, #-16]!	// isolated task
 	bl pmm_alloc		// user stack page
 	mov x22, x0
+	ldr x9, =task_ustk	// the reaper frees it
+	str x0, [x9, x19, lsl #3]
 	bl vm_task		// own tables -> x0 root
 	orr x0, x0, x19, lsl #48 // ASID = slot (TCR.A1=0)
 	ldr x9, =task_root
 	str x0, [x9, x19, lsl #3]
 	bl pmm_alloc		// kernel stack
 	add x0, x0, #4096
+	ldr x9, =kstack		// its top, for the reaper
+	str x0, [x9, x19, lsl #3]
 	mov x1, x20		// entry
 	add x2, x22, #4096	// user sp
 	mov x3, x21		// x19/x20 seed
@@ -144,6 +177,120 @@ seed:				// x0 ktop, x1 entry, x2 user
 	str x3, [x0, #152]	// x19: counter selector
 	str x3, [x0, #160]	// x20: probe address
 	str xzr, [x0, #240]	// x30
+	ret
+
+slot_lock:		// take slock; IRQs must be off
+	ldr x9, =slock
+1:
+	ldaxr w10, [x9]
+	cbnz w10, 1b
+	mov w10, #1
+	stxr w11, w10, [x9]
+	cbnz w11, 1b
+	ret
+
+reap_check:		// the probe died: reclaim, respawn
+	stp x29, x30, [sp, #-16]!
+	stp x19, x20, [sp, #-16]!
+	ldr x9, =ticks		// wait <= 100 ticks for the
+	ldr x19, [x9]		// ZOMBIE
+	add x19, x19, #100
+1:
+	ldr x9, =state
+	ldr w10, [x9, #12]
+	cmp w10, #3
+	b.eq 2f
+	wfi
+	ldr x9, =ticks
+	ldr x10, [x9]
+	cmp x10, x19
+	b.lo 1b
+	b 3f			// no zombie: no line, the
+2:				// smoke run fails honestly
+	bl reap
+	bl respawn
+3:
+	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+reap:			// flush ASID 3, free slot 3's
+	stp x29, x30, [sp, #-16]!	// pages, prove it
+	mov x0, #3
+	lsl x0, x0, #48		// the dead task's ASID: kill
+	tlbi aside1is, x0	// its tagged entries on every
+	dsb ish			// CPU (IS = broadcast)
+	ldr x9, =task_root
+	ldr x0, [x9, #24]
+	and x0, x0, #0x0000ffffffffffff	// untag the root
+	bl vm_free		// all its table pages
+	ldr x9, =task_ustk
+	ldr x0, [x9, #24]
+	bl pmm_free
+	ldr x9, =kstack
+	ldr x0, [x9, #24]
+	sub x0, x0, #4096	// kstack holds the stack TOP
+	bl pmm_free
+	msr daifset, #2		// slot 3 -> FREE under slock
+	bl slot_lock
+	ldr x9, =state
+	str wzr, [x9, #12]
+	ldr x9, =slock
+	stlr wzr, [x9]
+	msr daifclr, #2
+	ldr x9, =pmm_used	// every page back?
+	ldr x10, [x9]
+	ldr x9, =reap_base
+	ldr x11, [x9]
+	cmp x10, x11
+	b.ne 1f
+	msr daifset, #2
+	bl con_lock
+	ldr x0, =s_reap
+	bl con_puts
+	bl con_unlock
+	msr daifclr, #2
+1:
+	ldp x29, x30, [sp], #16
+	ret
+
+respawn:		// a new task in the freed slot,
+	stp x29, x30, [sp, #-16]!	// recycling pages:
+	mov x19, #3			// mark(2) -> cnt_c
+	ldr x9, =ucode
+	ldr x20, [x9]
+	mov x21, #2
+	bl mktask
+	msr daifset, #2
+	bl slot_lock
+	ldr x9, =state
+	mov w10, #1		// READY
+	str w10, [x9, #12]
+	ldr x9, =slock
+	stlr wzr, [x9]
+	msr daifclr, #2
+	ldr x9, =ticks		// the recycled task must mark
+	ldr x19, [x9]
+	add x19, x19, #100
+1:
+	ldr x9, =cnt_c
+	ldr x10, [x9]
+	cbnz x10, 2f
+	wfi
+	ldr x9, =ticks
+	ldr x10, [x9]
+	cmp x10, x19
+	b.lo 1b
+	b 3f			// silent: smoke fails honestly
+2:
+	msr daifset, #2
+	bl con_lock
+	ldr x0, =s_resp
+	bl con_puts
+	bl con_unlock
+	msr daifclr, #2
+3:
+	ldp x29, x30, [sp], #16
 	ret
 
 sched_start:
@@ -241,10 +388,12 @@ mp_print:			// "PYROXENE MP x<n> OK"
 s_ok:	.asciz "PYROXENE SCHED OK\r\n"
 s_mp:	.asciz "PYROXENE MP x"
 s_mpok:	.asciz " OK\r\n"
+s_reap:	.asciz "PYROXENE REAP OK\r\n"
+s_resp:	.asciz "PYROXENE RESPAWN OK\r\n"
 
 	.section .data
 	.global sched_on, cur, task_sp, task_root, cnt_a, cnt_b
-	.global cpu_mask, slock, state
+	.global cnt_c, cpu_mask, slock, state
 	.balign 8
 sched_on:
 	.long 0
@@ -255,10 +404,16 @@ task_sp:
 	.quad 0, 0, 0, 0, 0, 0, 0
 task_root:
 	.quad 0, 0, 0, 0, 0, 0, 0	// TTBR0|ASID per slot
-state:	.long 0, 0, 0, 0, 0, 0, 0	// FREE/READY/RUNNING
-slock:	.long 0			// guards all of the above
+kstack:	.quad 0, 0, 0, 0, 0, 0, 0	// kstack tops, for
+task_ustk:				// the reaper
+	.quad 0, 0, 0, 0, 0, 0, 0	// user stack pages
+state:	.long 0, 0, 0, 0, 0, 0, 0	// FREE/READY/RUNNING/
+slock:	.long 0			// ZOMBIE; slock guards all
 cpu_mask:
 	.long 0			// CPUs seen marking user code
 	.balign 8		// exclusives fault unaligned
 cnt_a:	.quad 0
 cnt_b:	.quad 0
+cnt_c:	.quad 0			// the respawned task's marks
+reap_base:
+	.quad 0			// pmm_used before task C

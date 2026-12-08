@@ -59,6 +59,7 @@ pmm_alloc:			// -> %rax page addr, 0 full
 	ret
 3:
 	btsq %rcx, (%rdx)
+	incq pmm_used(%rip)
 	movq %rcx, %rax
 	shlq $12, %rax
 	addq pstart(%rip), %rax
@@ -69,6 +70,7 @@ pmm_free:			// %rax page addr
 	shrq $12, %rax
 	movq pstart(%rip), %rdx
 	btrq %rax, (%rdx)
+	decq pmm_used(%rip)
 	ret
 
 pmm_test:			// alloc a,b; free a; c == a?
@@ -115,6 +117,12 @@ p_nl:	.asciz "\r\n"
 
 	.section .data
 	.global pstart		// vm_task's table-owner test
+	.global pmm_used
 	.balign 8
 pstart:	.quad 0
 pcount:	.quad 0
+pmm_used:
+	.quad 0			// pages out; the reap proof.
+				// Unlocked: pmm is only ever
+				// called from the one BSP main
+				// thread (init, reap, respawn)

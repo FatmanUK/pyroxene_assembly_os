@@ -89,6 +89,10 @@ pmm_alloc:			// -> x0 page addr, 0 full
 2:
 	orr w11, w11, w10
 	strb w11, [x9]
+	ldr x9, =pmm_used
+	ldr x11, [x9]
+	add x11, x11, #1
+	str x11, [x9]
 	ldr x9, =pstart
 	ldr x9, [x9]
 	add x0, x9, x0, lsl #12
@@ -109,6 +113,10 @@ pmm_free:			// x0 page addr
 	ldrb w11, [x9]
 	bic w11, w11, w10
 	strb w11, [x9]
+	ldr x9, =pmm_used
+	ldr x11, [x9]
+	sub x11, x11, #1
+	str x11, [x9]
 	ldp x29, x30, [sp], #16
 	ret
 
@@ -157,8 +165,14 @@ p_nl:	.asciz "\r\n"
 
 	.section .data
 	.global pstart		// vm_task's table-owner test
+	.global pmm_used
 	.balign 8
 pstart:
 	.quad 0
 pcount:
 	.quad 0
+pmm_used:
+	.quad 0			// pages out; the reap proof.
+				// Unlocked: pmm is only ever
+				// called from the one BSP main
+				// thread (init, reap, respawn)

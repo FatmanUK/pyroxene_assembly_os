@@ -9,7 +9,7 @@
 
 	.code64
 	.section .text
-	.global irq_init, irq_wait, lapic_init_ap
+	.global irq_init, irq_wait, lapic_init_ap, irq_resume
 
 	.set PICM_CMD, 0x20
 	.set PICM_DAT, 0x21
@@ -135,7 +135,8 @@ irq0_stub:
 	movq %rax, %rsp		// resume it immediately)
 	movl $0, slock(%rip)
 2:
-	popq %r15
+irq_resume:			// also ufault's exit: restore
+	popq %r15		// the picked frame
 	popq %r14
 	popq %r13
 	popq %r12

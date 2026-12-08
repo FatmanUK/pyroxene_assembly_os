@@ -16,7 +16,7 @@
 // writing a magic to the last page.
 
 	.section .text
-	.global vm_init, vm_test, vm_task
+	.global vm_init, vm_test, vm_task, vm_free
 
 	// block descriptor: valid|block, AF; device AttrIdx 1
 	.set BLK_DEV, 0x405
@@ -246,6 +246,52 @@ vm_bsplit:		// x0 block entry, x22 &slot, x23
 	orr x9, x20, #3
 	str x9, [x22]
 	mov x0, x20
+	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+vm_free:		// x0 task root (L1, untagged): free
+	stp x29, x30, [sp, #-16]!	// every table page the
+	stp x19, x20, [sp, #-16]!	// walk owns, then the
+	mov x19, x0			// root. Leaves are never
+	mov w1, #1			// freed here; the stacks
+	bl vm_freet			// go back by hand
+	mov x0, x19
+	bl pmm_free
+	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+vm_freet:		// x0 table, w1 level (1 = L1,
+	stp x29, x30, [sp, #-16]!	// 2 = L2): free task-
+	stp x19, x20, [sp, #-16]!	// owned child tables,
+	stp x21, x22, [sp, #-16]!	// depth-first. An L3
+	mov x19, x0			// holds only leaves —
+	mov w20, w1			// never walked into
+	mov x21, #0
+1:
+	ldr x0, [x19, x21, lsl #3]
+	and x9, x0, #3
+	cmp x9, #3		// table descriptor?
+	b.ne 3f
+	and x0, x0, #0x0000fffffffff000
+	ldr x9, =pstart
+	ldr x9, [x9]
+	cmp x0, x9
+	b.lo 3f			// kernel-owned: skip
+	cmp w20, #1
+	b.ne 2f
+	mov x22, x0		// L1 child: walk the L2
+	mov w1, #2
+	bl vm_freet
+	mov x0, x22
+2:
+	bl pmm_free		// the child table page
+3:
+	add x21, x21, #1
+	cmp x21, #512
+	b.lo 1b
+	ldp x21, x22, [sp], #16
 	ldp x19, x20, [sp], #16
 	ldp x29, x30, [sp], #16
 	ret

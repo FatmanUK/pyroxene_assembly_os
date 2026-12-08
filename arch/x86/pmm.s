@@ -54,6 +54,7 @@ pmm_alloc:			// -> %eax page addr, 0 full
 	ret
 3:
 	btsl %ecx, (%edx)
+	incl pmm_used
 	movl %ecx, %eax
 	shll $12, %eax
 	addl pstart, %eax
@@ -64,6 +65,7 @@ pmm_free:			// %eax page addr
 	shrl $12, %eax
 	movl pstart, %edx
 	btrl %eax, (%edx)
+	decl pmm_used
 	ret
 
 pmm_test:			// alloc a,b; free a; c == a?
@@ -109,6 +111,13 @@ p_ok:	.asciz " REUSE OK"
 p_nl:	.asciz "\r\n"
 
 	.section .data
+	.global pstart		// vm_free's table-owner test
+	.global pmm_used
 	.balign 4
 pstart:	.long 0
 pcount:	.long 0
+pmm_used:
+	.long 0			// pages out; the reap proof.
+				// Unlocked: pmm is only ever
+				// called from the one main
+				// thread (init, reap, respawn)

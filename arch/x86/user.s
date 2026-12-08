@@ -96,35 +96,35 @@ uprobe:
 	jmp uprobe
 uloop_end:
 
-ufault:				// ring-3 fault: contain it
-	movl $1, %eax		// frame: [vec][err][eip][cs]
-	xchgl %eax, isolf	// [eflags][esp][ss]
+ufault:				// ring-3 fault: contain it —
+	movl $1, %eax		// the task dies here. IRQs
+	xchgl %eax, isolf	// are off (int gate).
 	testl %eax, %eax
 	jnz 1f
-	call con_lock		// IRQs are off (int gate)
+	call con_lock
 	movl $i_ok, %esi
 	call con_puts
 	call con_unlock
 1:
-	movl $upark, %eax
-	movl %eax, 8(%esp)	// eip: ring-0 park stub
-	movl $0x08, 12(%esp)	// cs: kernel
-	movl $0x202, 16(%esp)	// eflags: IF on (preemptible)
-	addl $8, %esp		// drop [vector][error]
-	iret			// same-CPL: esp/ss not popped
+	call sched_exit		// slot -> ZOMBIE, lock held,
+	movl %eax, %esp		// -> the next task's sp; this
+	movl $0, slock		// kstack is abandoned for the
+	jmp irq_resume		// reaper
 
-upark:				// dead task: ring-0 idle
-	hlt
-	jmp upark
-
-sys_mark:			// %ebx: 0 -> cnt_a, else cnt_b
+sys_mark:		// %ebx: 0 -> cnt_a, 1 -> cnt_b,
+			// else cnt_c
 	orl $1, cpu_mask	// UP: CPU 0 marked
 	cmpl $0, %ebx
 	jne 1f
 	incl cnt_a
 	jmp 2f
 1:
+	cmpl $1, %ebx
+	jne 4f
 	incl cnt_b
+	jmp 2f
+4:
+	incl cnt_c		// the respawned task
 2:
 	cmpl $0, cnt_a
 	je 3f

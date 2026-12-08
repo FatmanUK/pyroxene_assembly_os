@@ -26,10 +26,11 @@ _start:
 	call sched_start
 	call sched_check
 	call mp_check		// user code on every CPU
-	call shell_run		// never returns; its 'trap'
-1:				// command raises the
-	hlt			// deliberate breakpoint
-	jmp 1b
+	call reap_check		// the dead probe: reclaim +
+	call shell_run		// respawn. shell_run never
+1:				// returns; its 'trap' command
+	hlt			// raises the deliberate
+	jmp 1b			// breakpoint
 
 	.section .rodata
 banner:	.asciz "PYROXENE AMD64 BOOT OK\r\n"

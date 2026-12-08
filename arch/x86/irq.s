@@ -9,7 +9,7 @@
 
 	.code32
 	.section .text
-	.global irq_init, irq_wait
+	.global irq_init, irq_wait, irq_resume
 
 	.set PICM_CMD, 0x20
 	.set PICM_DAT, 0x21
@@ -99,7 +99,8 @@ irq0_stub:
 	movl %eax, %esp
 	movl $0, slock
 1:
-	popa
+irq_resume:			// also ufault's exit: restore
+	popa			// the picked frame
 	iret
 
 irq_spur:

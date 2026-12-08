@@ -93,10 +93,11 @@ entry:
 	bl sched_start
 	bl sched_check
 	bl mp_check		// user code on every CPU
-	bl shell_run		// never returns; its 'trap'
-1:				// command raises the
-	wfe			// deliberate breakpoint
-	b 1b
+	bl reap_check		// the dead probe: reclaim +
+	bl shell_run		// respawn. shell_run never
+1:				// returns; its 'trap' command
+	wfe			// raises the deliberate
+	b 1b			// breakpoint
 
 efi_entry:			// x0 handle, x1 SystemTable
 	mov x19, x0

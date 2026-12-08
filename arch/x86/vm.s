@@ -10,7 +10,7 @@
 
 	.code32
 	.section .text
-	.global vm_init, vm_test, vm_task, pd
+	.global vm_init, vm_test, vm_task, vm_free, pd
 
 vm_init:
 	movl $pd, %edi		// zero the directory
@@ -124,6 +124,31 @@ vm_split:		// %eax 4 MiB PDE -> %eax 4 KiB PT
 	addl $4, %edx
 	addl $0x1000, %ebx
 	loop 1b
+	popl %ebx
+	ret
+
+vm_free:		// %eax task root (PD): free the
+	pushl %ebx	// task-owned PTs, then the PD.
+	pushl %ebp	// Leaves are never freed here (the
+	movl %eax, %ebp	// shared code page survives); the
+	xorl %ebx, %ebx	// stacks go back by hand (sched.s).
+1:
+	movl (%ebp,%ebx,4), %eax
+	testl $1, %eax		// present?
+	jz 2f
+	testl $0x80, %eax	// 4 MiB block leaf?
+	jnz 2f
+	andl $0xfffff000, %eax
+	cmpl pstart, %eax
+	jb 2f			// kernel-owned: skip
+	call pmm_free		// the task's PT
+2:
+	incl %ebx
+	cmpl $1024, %ebx
+	jb 1b
+	movl %ebp, %eax
+	call pmm_free
+	popl %ebp
 	popl %ebx
 	ret
 

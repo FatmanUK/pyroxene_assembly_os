@@ -16,7 +16,7 @@
 	.code32
 	.section .text
 	.global sched_init, sched_start, sched_check
-	.global sched_pick, mp_check
+	.global sched_pick, sched_exit, mp_check, reap_check
 
 sched_init:
 	pushl %ebp
@@ -36,6 +36,8 @@ sched_init:
 	movl ucode, %ebp
 	movl $1, %edi
 	call mktask
+	movl pmm_used, %eax	// the reap proof's baseline:
+	movl %eax, reap_base	// task C's pages
 	movl $3, %ebx		// task C: probe kernel data
 	movl ucode_probe, %ebp
 	movl $ticks, %edi
@@ -48,6 +50,7 @@ sched_init:
 mktask:			// %ebx slot, %ebp entry, %edi esi
 	call pmm_alloc	// seed: build one isolated task
 	pushl %eax		// user stack page
+	movl %eax, task_ustk(,%ebx,4)	// the reaper frees it
 	movl %eax, %ecx
 	call vm_task		// own tables -> %eax root
 	movl %eax, task_root(,%ebx,4)
@@ -85,6 +88,7 @@ sched_pick:		// %eax old sp -> %eax new sp.
 	movl cur, %edx		// current slot: save + READY
 	movl %edi, task_sp(,%edx,4)
 	movl $1, state(,%edx,4)
+pick_scan:
 3:
 	incl %edx		// scan for the next READY
 	cmpl $7, %edx		// (terminates: ours is READY)
@@ -100,6 +104,104 @@ sched_pick:		// %eax old sp -> %eax new sp.
 	movl task_root(,%edx,4), %eax	// its address space
 	movl %eax, %cr3
 	movl task_sp(,%edx,4), %eax
+	ret
+
+sched_exit:		// the current slot dies: ZOMBIE,
+1:			// its sp NOT saved -> %eax new sp.
+	movl $1, %eax	// Takes slock and LEAVES IT HELD,
+	xchgl %eax, slock	// same contract as sched_pick.
+	testl %eax, %eax
+	jz 2f
+	pause
+	jmp 1b
+2:
+	movl cur, %edx
+	movl $3, state(,%edx,4)	// ZOMBIE: reapable, never
+	jmp pick_scan		// picked again (the scan wants
+				// READY; main/A/B keep >= 1)
+
+slot_lock:		// take slock; IRQs must be off
+1:
+	movl $1, %eax
+	xchgl %eax, slock
+	testl %eax, %eax
+	jz 2f
+	pause
+	jmp 1b
+2:
+	ret
+
+reap_check:		// the probe died: reclaim, respawn
+	movl ticks, %eax	// wait <= 100 ticks for the
+	addl $100, %eax		// ZOMBIE
+1:
+	cmpl $3, state + 12
+	je 2f
+	hlt
+	cmpl %eax, ticks
+	jb 1b
+	ret			// no zombie: no line, the
+2:				// smoke run fails honestly
+	movl ticks, %eax	// 2 ticks: the CR3 reload
+	addl $2, %eax		// drops the dead task's
+3:				// non-global entries
+	hlt
+	cmpl %eax, ticks
+	jb 3b
+	call reap
+	jmp respawn
+
+reap:			// free slot 3's pages; prove it
+	movl task_root + 12, %eax
+	call vm_free		// all its table pages
+	movl task_ustk + 12, %eax
+	call pmm_free
+	movl kstack + 12, %eax
+	subl $4096, %eax	// kstack holds the stack TOP
+	call pmm_free
+	cli			// slot 3 -> FREE under slock
+	call slot_lock
+	movl $0, state + 12
+	movl $0, slock
+	sti
+	movl pmm_used, %eax	// every page back?
+	cmpl reap_base, %eax
+	jne 1f
+	cli
+	call con_lock
+	movl $s_reap, %esi
+	call con_puts
+	call con_unlock
+	sti
+1:
+	ret
+
+respawn:		// a new task in the freed slot,
+	movl $3, %ebx	// recycling pages: mark(2) -> cnt_c
+	movl ucode, %ebp
+	movl $2, %edi
+	call mktask
+	cli
+	call slot_lock
+	movl $1, state + 12	// READY
+	movl $0, slock
+	sti
+	movl ticks, %eax	// the recycled task must mark
+	addl $100, %eax
+1:
+	cmpl $0, cnt_c
+	jne 2f
+	hlt
+	cmpl %eax, ticks
+	jb 1b
+	ret			// silent: smoke fails honestly
+2:
+	cli
+	call con_lock
+	movl $s_resp, %esi
+	call con_puts
+	call con_unlock
+	sti
 	ret
 
 sched_start:
@@ -177,10 +279,12 @@ mp_print:			// "PYROXENE MP x<n> OK"
 s_ok:	.asciz "PYROXENE SCHED OK\r\n"
 s_mp:	.asciz "PYROXENE MP x"
 s_mpok:	.asciz " OK\r\n"
+s_reap:	.asciz "PYROXENE REAP OK\r\n"
+s_resp:	.asciz "PYROXENE RESPAWN OK\r\n"
 
 	.section .data
 	.global sched_on, cur, task_sp, kstack, task_root
-	.global cnt_a, cnt_b, cpu_mask, slock, state
+	.global cnt_a, cnt_b, cnt_c, cpu_mask, slock, state
 	.balign 4
 sched_on:
 	.long 0
@@ -190,9 +294,14 @@ task_sp:
 kstack:	.long 0, 0, 0, 0, 0, 0, 0	// ring-3 slots only
 task_root:
 	.long 0, 0, 0, 0, 0, 0, 0	// CR3 per slot
-state:	.long 0, 0, 0, 0, 0, 0, 0	// FREE/READY/RUNNING
-slock:	.long 0			// guards all of the above
+task_ustk:
+	.long 0, 0, 0, 0, 0, 0, 0	// user stack pages
+state:	.long 0, 0, 0, 0, 0, 0, 0	// FREE/READY/RUNNING/
+slock:	.long 0			// ZOMBIE; slock guards all
 cpu_mask:
 	.long 0			// CPUs seen marking user code
 cnt_a:	.long 0
 cnt_b:	.long 0
+cnt_c:	.long 0			// the respawned task's marks
+reap_base:
+	.long 0			// pmm_used before task C

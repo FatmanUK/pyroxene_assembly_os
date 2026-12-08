@@ -27,7 +27,7 @@
 
 	.code64
 	.section .text
-	.global vm_init, vm_test, vm_task, pml4
+	.global vm_init, vm_test, vm_task, vm_free, pml4
 
 	.set VM_GIBS, 64	// identity-map cap, in GiB
 
@@ -209,6 +209,51 @@ vm_split:		// %rdi PD, %rcx index: 2 MiB block
 	movq (%rbp), %rax
 	movq $0x000ffffffffff000, %rbx
 	andq %rbx, %rax
+	popq %rbp
+	popq %rbx
+	ret
+
+vm_free:		// %rdi task root: free every table
+	pushq %r13	// page the walk owns, then the root.
+	movq %rdi, %r13	// Leaves are never freed here (the
+	movl $4, %esi	// shared code page survives); the
+	call vm_freet	// stacks go back by hand (sched.s).
+	movq %r13, %rax
+	call pmm_free
+	popq %r13
+	ret
+
+vm_freet:		// %rdi table, %esi level (4..2):
+	pushq %rbx	// free task-owned child tables,
+	pushq %rbp	// depth-first. Kernel-owned levels
+	pushq %r12	// (below pstart) keep their subtree.
+	movq %rdi, %rbx
+	movl %esi, %ebp
+	xorl %r12d, %r12d
+1:
+	movq (%rbx,%r12,8), %rax
+	testq $1, %rax		// present?
+	jz 3f
+	testq $0x80, %rax	// block leaf?
+	jnz 3f
+	movq $0x000ffffffffff000, %rdx
+	andq %rdx, %rax
+	cmpq pstart(%rip), %rax
+	jb 3f			// kernel-owned: skip
+	cmpl $2, %ebp		// PTs hold only leaves:
+	jbe 2f			// no descent below a PD
+	movq %rax, %rdi
+	leal -1(%rbp), %esi
+	pushq %rax
+	call vm_freet
+	popq %rax
+2:
+	call pmm_free		// the child table page
+3:
+	incq %r12
+	cmpq $512, %r12
+	jb 1b
+	popq %r12
 	popq %rbp
 	popq %rbx
 	ret

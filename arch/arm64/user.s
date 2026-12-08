@@ -60,28 +60,22 @@ uprobe:
 	b uprobe
 uloop_end:
 
-ufault:				// EL0 fault: contain it
-	ldr x9, =isolf		// claim the one-time print
-1:
+ufault:				// EL0 fault: contain it — the
+	ldr x9, =isolf		// task dies here. IRQs are
+1:				// masked (exception entry).
 	ldaxr w10, [x9]
 	cbnz w10, 2f
 	mov w10, #1
 	stxr w11, w10, [x9]
 	cbnz w11, 1b
-	bl con_lock		// IRQs are off (exception)
+	bl con_lock
 	ldr x0, =i_ok
 	bl con_puts
 	bl con_unlock
 2:
-	ldr x9, =upark		// park the task at EL1h,
-	msr elr_el1, x9		// IRQs on (preemptible)
-	mov x9, #0x5
-	msr spsr_el1, x9
-	eret
-
-upark:				// dead task: EL1 idle
-	wfi
-	b upark
+	ldr x30, =irq_resume	// slot -> ZOMBIE; resume the
+	b sched_exit		// picked frame. This kstack is
+				// abandoned for the reaper
 
 sys_call:			// on the task's kernel stack
 	cmp x8, #1		// (SP_EL1); IRQs masked
@@ -96,7 +90,8 @@ sys_call:			// on the task's kernel stack
 2:
 	eret
 
-sys_mark:			// x0: 0 -> cnt_a, else cnt_b
+sys_mark:		// x0: 0 -> cnt_a, 1 -> cnt_b,
+			// else cnt_c
 	stp x29, x30, [sp, #-16]!
 	mrs x12, mpidr_el1	// record this CPU in the MP
 	and x12, x12, #0xff	// mask
@@ -112,7 +107,12 @@ sys_mark:			// x0: 0 -> cnt_a, else cnt_b
 	ldr x9, =cnt_a
 	b 3f
 2:
+	cmp x0, #1
+	b.ne 5f
 	ldr x9, =cnt_b
+	b 3f
+5:
+	ldr x9, =cnt_c		// the respawned task
 3:
 	ldxr x10, [x9]		// atomic: any CPU may mark
 	add x10, x10, #1

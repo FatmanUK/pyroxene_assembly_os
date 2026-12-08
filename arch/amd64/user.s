@@ -204,31 +204,28 @@ uprobe:
 	jmp uprobe
 uloop_end:
 
-ufault:				// ring-3 fault: contain it
-	movl $1, %eax		// frame: [vec][err][rip][cs]
-	xchgl %eax, isolf(%rip)	// [rflags][rsp][ss]
+ufault:				// ring-3 fault: contain it —
+	movl $1, %eax		// the task dies here. IRQs
+	xchgl %eax, isolf(%rip)	// are off (int gate).
 	testl %eax, %eax
 	jnz 1f
-	call con_lock		// IRQs are off (int gate)
+	call con_lock
 	leaq i_ok(%rip), %rsi
 	call con_puts
 	call con_unlock
 1:
-	leaq upark(%rip), %rax
-	movq %rax, 16(%rsp)	// rip: ring-0 park stub
-	movq $0x08, 24(%rsp)	// cs: kernel
-	movq $0x202, 32(%rsp)	// rflags: IF on (preemptible)
-	leaq 16(%rsp), %rax	// rsp: reuse this kstack
-	movq %rax, 40(%rsp)
-	movq $0x10, 48(%rsp)	// ss: kernel
-	addq $16, %rsp		// drop [vector][error]
-	iretq
+	movl $0xfee00020, %eax	// this CPU (LAPIC id)
+	movq %rax, %rcx
+	movl (%rcx), %esi
+	shrl $24, %esi
+	call sched_exit		// slot -> ZOMBIE, lock held,
+	movq %rax, %rsp		// -> the next task's sp; this
+	movl $0, slock(%rip)	// kstack is abandoned for the
+	jmp irq_resume		// reaper (never freed by its
+				// own rider)
 
-upark:				// dead task: ring-0 idle
-	hlt
-	jmp upark
-
-sys_mark:			// %rdi: 0 -> cnt_a, else cnt_b
+sys_mark:		// %rdi: 0 -> cnt_a, 1 -> cnt_b,
+			// else cnt_c
 	movl $0xfee00020, %eax	// record this CPU in the MP
 	movq %rax, %rcx		// mask (LAPIC id reg)
 	movl (%rcx), %ecx
@@ -239,7 +236,12 @@ sys_mark:			// %rdi: 0 -> cnt_a, else cnt_b
 	lock incl cnt_a(%rip)
 	jmp 2f
 1:
+	cmpq $1, %rdi
+	jne 4f
 	lock incl cnt_b(%rip)
+	jmp 2f
+4:
+	lock incl cnt_c(%rip)	// the respawned task
 2:
 	cmpl $0, cnt_a(%rip)
 	je 3f
