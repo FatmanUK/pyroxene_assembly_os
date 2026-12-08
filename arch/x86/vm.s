@@ -35,15 +35,26 @@ vm_init:
 	// LAPIC MMIO: 4 MiB page at 0xfec00000 (PDE 1019,
 	// covers 0xfee00000) — uncached (PCD|PWT), kernel-
 	// only. MMIO must never be WB-cached on real hw.
-	movl $0xfec0009b, pd + 1019 * 4
+	movl $0xfec0019b, pd + 1019 * 4
+	// Only the kernel-image block (PDE 0, below pstart)
+	// and the LAPIC go global: a global entry over a VA a
+	// task maps user-visible would survive the CR3 switch
+	// and shadow the task's own translation.
+	orl $0x100, pd
 	movl %cr4, %eax
-	orl $0x10, %eax		// CR4.PSE
+	orl $0x90, %eax		// CR4.PSE | CR4.PGE
 	movl %eax, %cr4
 	movl $pd, %eax
 	movl %eax, %cr3
 	movl %cr0, %eax
 	orl $0x80000000, %eax	// CR0.PG
 	movl %eax, %cr0
+	movl %cr4, %eax		// prove the config stuck
+	testl $0x80, %eax
+	jz 1f
+	movl $t_ok, %esi
+	call con_puts
+1:
 	ret
 
 vm_task:		// %ecx user stack page -> %eax root
@@ -130,6 +141,7 @@ vm_test:			// magic to the last RAM page
 
 	.section .rodata
 v_ok:	.asciz "PYROXENE VM OK\r\n"
+t_ok:	.asciz "PYROXENE TLB PGE OK\r\n"
 
 	.section .bss
 	.balign 4096

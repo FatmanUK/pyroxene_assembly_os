@@ -58,21 +58,27 @@ check() {
 	fi
 }
 
-WANTS=("${BASE[@]}" "PYROXENE MP x1 OK")
+MP4=("PYROXENE SMP x4 OK" "PYROXENE MP x4 OK")
+PGE="PYROXENE TLB PGE OK"
+ASID="PYROXENE TLB ASID OK"
+
+WANTS=("${BASE[@]}" "PYROXENE MP x1 OK" "$PGE")
 check x86 "PYROXENE X86 BOOT OK" \
 	qemu-system-i386 -display none -serial stdio \
 	-no-reboot -drive format=raw,file=build/x86/os.img
 
-WANTS=("${BASE[@]}" "PYROXENE SMP x4 OK" "PYROXENE MP x4 OK")
+WANTS=("${BASE[@]}" "${MP4[@]}" "$PGE")
 check amd64 "PYROXENE AMD64 BOOT OK" \
 	qemu-system-x86_64 -smp 4 -display none -serial stdio \
 	-no-reboot -drive format=raw,file=build/amd64/os.img
 
+WANTS=("${BASE[@]}" "${MP4[@]}" "$ASID")
 check arm64 "PYROXENE ARM64 BOOT OK" \
 	qemu-system-aarch64 -M virt -cpu cortex-a57 -smp 4 \
 	-display none -serial stdio \
 	-kernel build/arm64/kernel.bin
 
+WANTS=("${BASE[@]}" "${MP4[@]}" "$PGE")
 check uefi-amd64 "PYROXENE AMD64 BOOT OK" \
 	qemu-system-x86_64 -smp 4 -display none -serial stdio \
 	-no-reboot \
@@ -80,6 +86,7 @@ check uefi-amd64 "PYROXENE AMD64 BOOT OK" \
 	-drive if=pflash,format=raw,file=build/amd64/OVMF_VARS.fd \
 	-drive format=raw,file=fat:rw:build/amd64/esp
 
+WANTS=("${BASE[@]}" "${MP4[@]}" "$ASID")
 check uefi-arm64 "PYROXENE ARM64 BOOT OK" \
 	qemu-system-aarch64 -M virt,acpi=off -cpu cortex-a57 \
 	-smp 4 -display none -serial stdio \

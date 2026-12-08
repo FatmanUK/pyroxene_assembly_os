@@ -22,10 +22,18 @@
 	.set BLK_DEV, 0x405
 	// normal AttrIdx 0, inner shareable, AF
 	.set BLK_RAM, 0x701
-	// 4 KiB page descriptors: EL1, EL0-RW, EL0-RO+exec
-	.set PG_EL1, 0x703
-	.set PG_URW, 0x743
-	.set PG_URO, 0x7c3
+	// same, nG (bit 11): ASID-tagged. Only the kernel
+	// image block (below pstart) and the device block stay
+	// global; a global entry over a VA a task maps EL0-
+	// visible would match under every ASID and conflict
+	// with the task's own translation.
+	.set BLK_RAM_NG, 0xf01
+	// 4 KiB page descriptors: EL1 (nG: task-table fills),
+	// EL0-RW, EL0-RO+exec. User leaves carry nG too: they
+	// are tagged with the task's ASID and die with it.
+	.set PG_EL1N, 0xf03
+	.set PG_URW, 0xf43
+	.set PG_URO, 0xfc3
 	// MAIR: attr0 normal WBWA 0xff, attr1 device 0x00
 	.set MAIRV, 0xff
 	// TCR: T0SZ=25 IRGN0=1 ORGN0=1 SH0=3 TG0=4K EPD1
@@ -60,6 +68,11 @@ vm_init:
 	orr x10, x10, #(1 << 12) // I: I-cache on
 	msr sctlr_el1, x10
 	isb
+	mrs x10, tcr_el1	// A1=0: the ASID lives in
+	tbnz x10, #22, 1f	// TTBR0 — tagged TLB on
+	ldr x0, =t_ok
+	bl con_puts
+1:
 	ldp x29, x30, [sp], #16
 	ret
 
@@ -78,8 +91,8 @@ vm_map:				// fill L1 (and the one L2)
 	orr x15, x14, #3	// table descriptor
 	str x15, [x9, x13, lsl #3]
 	bl vm_map_l2
-	add x13, x13, #1	// further GiBs: 1 GiB blocks
-	lsl x11, x13, #30
+	add x13, x13, #1	// further GiBs: 1 GiB blocks,
+	lsl x11, x13, #30	// ASID-tagged (above pstart)
 1:
 	cmp x11, x12
 	b.hs 2f
@@ -87,7 +100,7 @@ vm_map:				// fill L1 (and the one L2)
 	cmp x13, #512
 	b.hs 2f
 	lsl x14, x13, #30
-	ldr x15, =BLK_RAM
+	ldr x15, =BLK_RAM_NG
 	orr x14, x14, x15
 	str x14, [x9, x13, lsl #3]
 	mov x15, #0x40000000
@@ -103,7 +116,10 @@ vm_map_l2:			// x13 GiB index, x14 l2 table
 1:
 	lsl x17, x16, #21
 	add x17, x15, x17	// 2 MiB block address
-	ldr x10, =BLK_RAM
+	ldr x10, =BLK_RAM_NG	// ASID-tagged, except the
+	cbnz x16, 2f		// kernel image block (entry
+	ldr x10, =BLK_RAM	// 0, below pstart): global
+2:
 	orr x17, x17, x10
 	str x17, [x14, x16, lsl #3]
 	add x16, x16, #1
@@ -154,7 +170,7 @@ vm_umap:		// x0 root, x1 page, x2 leaf bits:
 	cmp x9, #3
 	b.eq 1f
 	mov x23, #0x200000
-	mov x24, #BLK_RAM
+	mov x24, #BLK_RAM_NG
 	bl vm_bsplit
 	b 2f
 1:
@@ -168,7 +184,7 @@ vm_umap:		// x0 root, x1 page, x2 leaf bits:
 	cmp x9, #3
 	b.eq 3f
 	mov x23, #0x1000
-	mov x24, #PG_EL1
+	mov x24, #PG_EL1N
 	bl vm_bsplit
 	b 4f
 3:
@@ -255,6 +271,7 @@ vm_test:			// magic to the last RAM page
 
 	.section .rodata
 v_ok:	.asciz "PYROXENE VM OK\r\n"
+t_ok:	.asciz "PYROXENE TLB ASID OK\r\n"
 
 	.section .bss
 	.global l1		// shared with secondaries (smp.s)

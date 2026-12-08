@@ -105,13 +105,10 @@ sched_pick:
 	mov w7, #2		// RUNNING
 	str w7, [x6, x3, lsl #2]
 	str w3, [x2, x1, lsl #2]
-	ldr x4, =task_root	// its address space
-	ldr x5, [x4, x3, lsl #3]
-	msr ttbr0_el1, x5
-	isb
-	tlbi vmalle1		// no ASIDs yet: flush
-	dsb ish
-	isb
+	ldr x4, =task_root	// its address space: the TTBR
+	ldr x5, [x4, x3, lsl #3]	// carries the ASID, so
+	msr ttbr0_el1, x5	// no flush — user entries are
+	isb			// tagged, kernel ones global
 	ldr x4, =task_sp
 	ldr x5, [x4, x3, lsl #3]
 	mov sp, x5
@@ -124,6 +121,7 @@ mktask:			// x19 slot, x20 entry, x21 reg
 	bl pmm_alloc		// user stack page
 	mov x22, x0
 	bl vm_task		// own tables -> x0 root
+	orr x0, x0, x19, lsl #48 // ASID = slot (TCR.A1=0)
 	ldr x9, =task_root
 	str x0, [x9, x19, lsl #3]
 	bl pmm_alloc		// kernel stack
@@ -256,7 +254,7 @@ cur:	.long 0, 0, 0, 0	// per-CPU current slot
 task_sp:
 	.quad 0, 0, 0, 0, 0, 0, 0
 task_root:
-	.quad 0, 0, 0, 0, 0, 0, 0	// TTBR0 per slot
+	.quad 0, 0, 0, 0, 0, 0, 0	// TTBR0|ASID per slot
 state:	.long 0, 0, 0, 0, 0, 0, 0	// FREE/READY/RUNNING
 slock:	.long 0			// guards all of the above
 cpu_mask:

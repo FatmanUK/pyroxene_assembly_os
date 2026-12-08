@@ -11,9 +11,9 @@
 
 pmm_init:
 	movq best_base(%rip), %rax
-	addq $0xfff, %rax
-	andq $~0xfff, %rax
-	movq %rax, pstart(%rip)
+	addq $0x1fffff, %rax	// 2 MiB blocks: everything at
+	andq $~0x1fffff, %rax	// or above pstart stays
+	movq %rax, pstart(%rip)	// non-global (vm.s TLB policy)
 	movq best_base(%rip), %rdx
 	addq best_len(%rip), %rdx
 	movq $64 << 30, %rcx	// the vm.s VM_GIBS map cap

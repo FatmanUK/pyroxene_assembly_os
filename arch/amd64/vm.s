@@ -15,6 +15,13 @@
 // live in .bss below pstart; task tables are pmm pages at
 // or above it — that address test is the ownership test
 // used to decide when a level must be copied.
+// TLB policy (CR4.PGE): ONLY the kernel-image block and
+// the LAPIC PDE are global — user pages are pmm pages at
+// or above pstart (2 MiB+), and no VA a task may map
+// user-visible is ever covered by a global entry, or the
+// stale global would shadow the per-task translation
+// across the CR3 switch. Everything else is non-global
+// and dies with the switch.
 // vm_test proves the mapping by writing a magic to the
 // last page of RAM.
 
@@ -42,15 +49,29 @@ vm_init:
 	addq $0x1fffff, %rdx	// 2 MiB entries needed
 	shrq $21, %rdx
 	call vm_fill
+	// Only the kernel-image block (0-2 MiB, below pstart)
+	// goes global: a global entry over a VA that any task
+	// maps user-visible would survive the CR3 switch and
+	// shadow the task's own translation.
+	orq $0x100, pds(%rip)
 	// LAPIC MMIO at 0xfee00000 (GiB 3, PD entry 503):
 	// uncached (PCD|PWT), kernel-only — never WB RAM.
 	leaq pds + 3 * 4096(%rip), %rax
 	orq $3, %rax
 	movq %rax, pdpt + 24(%rip)
-	movl $0xfee0009b, %eax	// P|RW|PWT|PCD|PS (movl:
+	movl $0xfee0019b, %eax	// P|RW|PWT|PCD|PS|G (movl:
 	movq %rax, pds + 3 * 4096 + 503 * 8(%rip) // zero-ext)
+	movq %cr4, %rax
+	orq $0x80, %rax		// CR4.PGE: kernel pages
+	movq %rax, %cr4		// survive task switches
 	leaq pml4(%rip), %rax
 	movq %rax, %cr3
+	movq %cr4, %rax		// prove the config stuck
+	testq $0x80, %rax
+	jz 1f
+	leaq t_ok(%rip), %rsi
+	call con_puts
+1:
 	ret
 
 vm_fill:			// %rdx = 2 MiB entry count
@@ -211,6 +232,7 @@ vm_test:			// magic to the last RAM page
 
 	.section .rodata
 v_ok:	.asciz "PYROXENE VM OK\r\n"
+t_ok:	.asciz "PYROXENE TLB PGE OK\r\n"
 
 	.section .bss
 	.balign 4096

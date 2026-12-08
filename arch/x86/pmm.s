@@ -11,9 +11,9 @@
 
 pmm_init:
 	movl best_base, %eax
-	addl $0xfff, %eax
-	andl $0xfffff000, %eax
-	movl %eax, pstart
+	addl $0x3fffff, %eax	// 4 MiB blocks: everything at
+	andl $0xffc00000, %eax	// or above pstart stays
+	movl %eax, pstart	// non-global (vm.s TLB policy)
 	movl best_base, %edx
 	addl best_len, %edx
 	andl $0xfffff000, %edx

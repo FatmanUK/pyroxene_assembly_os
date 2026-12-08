@@ -27,7 +27,7 @@ pm32:
 	movl 0x6f00, %eax	// BSP's CR3
 	movl %eax, %cr3
 	movl %cr4, %eax
-	orl $0x20, %eax		// PAE
+	orl $0xa0, %eax		// PAE | PGE (match the BSP)
 	movl %eax, %cr4
 	movl $0xc0000080, %ecx	// EFER.LME
 	rdmsr
