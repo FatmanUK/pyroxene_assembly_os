@@ -68,19 +68,10 @@ irq0_stub:
 	outb %al, $PICM_CMD
 	cmpl $0, sched_on
 	je 1f
-	movl cur, %edx		// save SP, pick next slot
-	movl %esp, task_sp(,%edx,4)
-	incl %edx
-	cmpl $4, %edx
-	jb 2f
-	xorl %edx, %edx
-2:
-	movl %edx, cur
-	movl kstack(,%edx,4), %eax	// esp0 for ring-3
-	movl %eax, tss + 4		// re-entry
-	movl task_root(,%edx,4), %eax	// its address space
-	movl %eax, %cr3
-	movl task_sp(,%edx,4), %esp
+	movl %esp, %eax		// pick next slot (UP build
+	call sched_pick		// of the SMP scheduler)
+	movl %eax, %esp
+	movl $0, slock
 1:
 	popa
 	iret

@@ -25,6 +25,7 @@ _start:
 	call sched_init
 	call sched_start
 	call sched_check
+	call mp_check		// user code on every CPU
 	call shell_run		// never returns; its 'trap'
 1:				// command raises the
 	hlt			// deliberate breakpoint

@@ -7,9 +7,22 @@
 	.code64
 	.section .text
 	.global con_init, con_putc, con_puts, con_puthex
-	.global con_getc
+	.global con_getc, con_lock, con_unlock
 
 	.set COM1, 0x3f8
+
+con_lock:			// MP print lock: take only
+1:	movl $1, %eax		// with IRQs off (a preempted
+	xchgl %eax, conlk(%rip)	// holder deadlocks spinners).
+	testl %eax, %eax	// Clobbers %eax.
+	jz 2f
+	pause
+	jmp 1b
+2:	ret
+
+con_unlock:
+	movl $0, conlk(%rip)
+	ret
 
 con_init:
 	movw $COM1+1, %dx
@@ -77,3 +90,7 @@ con_puthex:			// %rax value, 16 hex digits
 
 	.section .rodata
 hexdig:	.ascii "0123456789abcdef"
+
+	.section .data
+	.balign 4
+conlk:	.long 0

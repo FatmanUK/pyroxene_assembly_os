@@ -61,14 +61,18 @@ uprobe:
 uloop_end:
 
 ufault:				// EL0 fault: contain it
-	ldr x9, =isolf
-	ldr w10, [x9]
-	cbnz w10, 1f
+	ldr x9, =isolf		// claim the one-time print
+1:
+	ldaxr w10, [x9]
+	cbnz w10, 2f
 	mov w10, #1
-	str w10, [x9]
+	stxr w11, w10, [x9]
+	cbnz w11, 1b
+	bl con_lock		// IRQs are off (exception)
 	ldr x0, =i_ok
 	bl con_puts
-1:
+	bl con_unlock
+2:
 	ldr x9, =upark		// park the task at EL1h,
 	msr elr_el1, x9		// IRQs on (preemptible)
 	mov x9, #0x5
@@ -94,29 +98,44 @@ sys_call:			// on the task's kernel stack
 
 sys_mark:			// x0: 0 -> cnt_a, else cnt_b
 	stp x29, x30, [sp, #-16]!
-	cbnz x0, 1f
-	ldr x9, =cnt_a
-	b 2f
+	mrs x12, mpidr_el1	// record this CPU in the MP
+	and x12, x12, #0xff	// mask
+	mov w13, #1
+	lsl w13, w13, w12
+	ldr x9, =cpu_mask
 1:
-	ldr x9, =cnt_b
+	ldxr w10, [x9]
+	orr w10, w10, w13
+	stxr w11, w10, [x9]
+	cbnz w11, 1b
+	cbnz x0, 2f
+	ldr x9, =cnt_a
+	b 3f
 2:
-	ldr x10, [x9]
+	ldr x9, =cnt_b
+3:
+	ldxr x10, [x9]		// atomic: any CPU may mark
 	add x10, x10, #1
-	str x10, [x9]
+	stxr w11, x10, [x9]
+	cbnz w11, 3b
 	ldr x9, =cnt_a
 	ldr x10, [x9]
-	cbz x10, 3f
+	cbz x10, 6f
 	ldr x9, =cnt_b
 	ldr x10, [x9]
-	cbz x10, 3f
-	ldr x9, =umsg
-	ldr w10, [x9]
-	cbnz w10, 3f
+	cbz x10, 6f
+	ldr x9, =umsg		// claim the one-time print
+4:
+	ldaxr w10, [x9]
+	cbnz w10, 6f
 	mov w10, #1
-	str w10, [x9]
+	stxr w11, w10, [x9]
+	cbnz w11, 4b
+	bl con_lock		// IRQs are off (exception)
 	ldr x0, =u_ok
 	bl con_puts
-3:
+	bl con_unlock
+6:
 	ldp x29, x30, [sp], #16
 	eret
 

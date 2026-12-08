@@ -1,25 +1,35 @@
-// Pyroxene amd64 scheduler: preemptive round robin over
-// the LAPIC tick (switch path lives in irq.s). Four slots:
-// 0 = main (kernel, captured by the first preempting tick),
-// 1 and 2 = ring-3 demo tasks, 3 = the isolation probe —
-// each in its OWN address space (vm_task) with a pmm'd
-// user stack plus a kernel stack (TSS.RSP0 target; the
-// switch path retargets RSP0 and CR3 per task). A seeded
-// kernel stack holds the exact frame the switch path
-// restores: [15 GPRs][rip][cs][rflags][rsp][ss], user
-// selectors, IF set; %r12 carries the task's mark selector
-// or probe address. The tasks advance only via syscalls.
+// Pyroxene amd64 scheduler: SMP round robin — every CPU
+// (BSP and APs) runs sched_pick from its own LAPIC tick,
+// serialised by a spinlock over one global slot table.
+// Seven slots: 0 = main (kernel, captured by the first
+// preempting tick), 1 and 2 = ring-3 demo tasks, 3 = the
+// isolation probe, 4-6 = the APs' idle contexts (each
+// captured by that AP's first tick). Slot states FREE(0)/
+// READY(1)/RUNNING(2) keep two CPUs off one frame; tasks
+// migrate freely. User tasks each live in their OWN
+// address space (vm_task) with a pmm'd user stack plus a
+// kernel stack (this CPU's TSS.RSP0 is retargeted on
+// switch, with CR3). A seeded kernel stack holds the
+// exact frame the switch path restores: [15 GPRs][rip]
+// [cs][rflags][rsp][ss], user selectors, IF set; %r12
+// carries the mark selector or probe address. mp_check
+// proves the MP part: sys_mark records each marking CPU
+// in cpu_mask; all CPUs must run user code.
 
 	.code64
 	.section .text
 	.global sched_init, sched_start, sched_check
+	.global sched_pick, mp_check
 
 sched_init:
 	pushq %rbx
 	pushq %rbp
 	pushq %r13
-	leaq pml4(%rip), %rax	// slot 0: kernel tables
-	movq %rax, task_root(%rip)
+	leaq pml4(%rip), %rax	// kernel tables for slot 0
+	movq %rax, task_root(%rip)	// and the idle slots
+	movq %rax, task_root + 32(%rip)
+	movq %rax, task_root + 40(%rip)
+	movq %rax, task_root + 48(%rip)
 	movl $1, %ebx		// task A: mark(0)
 	movq ucode(%rip), %rbp
 	xorl %r13d, %r13d
@@ -32,9 +42,62 @@ sched_init:
 	movq ucode_probe(%rip), %rbp
 	leaq ticks(%rip), %r13
 	call mktask
+	movl $2, state(%rip)	// slot 0 RUNNING (BSP), the
+	movl $1, state + 4(%rip) // tasks READY, one RUNNING
+	movl $1, state + 8(%rip) // idle slot per present AP
+	movl $1, state + 12(%rip)
+	movl $1, %ecx
+1:
+	cmpl cpu_count(%rip), %ecx
+	jae 2f
+	leal 3(%rcx), %eax	// AP n idles in slot 3+n
+	movl $2, state(,%rax,4)
+	movl %eax, cur(,%rcx,4)
+	incl %ecx
+	jmp 1b
+2:
 	popq %r13
 	popq %rbp
 	popq %rbx
+	ret
+
+sched_pick:		// %rdi old sp, %esi cpu -> %rax new
+	movslq %esi, %r8	// sp. Takes slock and LEAVES
+1:				// IT HELD: the caller drops it
+	movl $1, %eax		// only once off the old stack.
+	xchgl %eax, slock(%rip)
+	testl %eax, %eax
+	jz 2f
+	pause
+	jmp 1b
+2:
+	leaq cur(%rip), %r9
+	movl (%r9,%r8,4), %edx	// current slot: save + READY
+	leaq task_sp(%rip), %rcx
+	movq %rdi, (%rcx,%rdx,8)
+	leaq state(%rip), %r10
+	movl $1, (%r10,%rdx,4)
+3:
+	incl %edx		// scan for the next READY
+	cmpl $7, %edx		// (terminates: ours is READY)
+	jb 4f
+	xorl %edx, %edx
+4:
+	cmpl $1, (%r10,%rdx,4)
+	jne 3b
+	movl $2, (%r10,%rdx,4)	// RUNNING
+	movl %edx, (%r9,%r8,4)
+	leaq kstack(%rip), %rax	// this CPU's TSS.RSP0
+	movq (%rax,%rdx,8), %rax
+	imulq $104, %r8, %r9
+	leaq tss(%rip), %r10
+	addq %r9, %r10
+	movq %rax, 4(%r10)
+	leaq task_root(%rip), %rax	// its address space
+	movq (%rax,%rdx,8), %rax
+	movq %rax, %cr3
+	leaq task_sp(%rip), %rax
+	movq (%rax,%rdx,8), %rax
 	ret
 
 mktask:			// %ebx slot, %rbp entry, %r13 r12
@@ -83,25 +146,80 @@ sched_check:			// 20 ticks, both tasks ran?
 	je 2f
 	cmpl $0, cnt_b(%rip)
 	je 2f
+	cli			// print under the MP lock
+	call con_lock
 	leaq s_ok(%rip), %rsi
 	call con_puts
+	call con_unlock
+	sti
 2:
+	ret
+
+mp_check:			// every CPU ran user code?
+	movl ticks(%rip), %r8d	// (<= 100 ticks' grace)
+	addl $100, %r8d
+	movl cpu_count(%rip), %ecx
+	movl $1, %eax
+	shll %cl, %eax
+	decl %eax		// wanted mask
+1:
+	hlt
+	movl cpu_mask(%rip), %edx
+	andl %eax, %edx
+	cmpl %eax, %edx
+	je 2f
+	cmpl %r8d, ticks(%rip)
+	jb 1b
+2:
+	jmp mp_print
+
+mp_print:			// "PYROXENE MP x<n> OK"
+	pushq %rdi		// digit lives in %rdi: con_*
+	movl cpu_mask(%rip), %edx	// clobber %rbx
+	xorl %edi, %edi		// popcount -> digit
+1:
+	testl %edx, %edx
+	jz 2f
+	movl %edx, %eax
+	andl $1, %eax
+	addl %eax, %edi
+	shrl $1, %edx
+	jmp 1b
+2:
+	addl $'0', %edi
+	cli			// print under the MP lock
+	call con_lock
+	leaq s_mp(%rip), %rsi
+	call con_puts
+	movl %edi, %ebx
+	call con_putc
+	leaq s_mpok(%rip), %rsi
+	call con_puts
+	call con_unlock
+	sti
+	popq %rdi
 	ret
 
 	.section .rodata
 s_ok:	.asciz "PYROXENE SCHED OK\r\n"
+s_mp:	.asciz "PYROXENE MP x"
+s_mpok:	.asciz " OK\r\n"
 
 	.section .data
 	.global sched_on, cur, task_sp, kstack, task_root
-	.global cnt_a, cnt_b
+	.global cnt_a, cnt_b, cpu_mask, slock, state
 	.balign 8
 sched_on:
 	.long 0
-cur:	.long 0
+cur:	.long 0, 0, 0, 0	// per-CPU current slot
 task_sp:
-	.quad 0, 0, 0, 0
-kstack:	.quad 0, 0, 0, 0	// tops; slot 0 (ring 0) unused
+	.quad 0, 0, 0, 0, 0, 0, 0
+kstack:	.quad 0, 0, 0, 0, 0, 0, 0	// ring-3 slots only
 task_root:
-	.quad 0, 0, 0, 0	// CR3 per slot
+	.quad 0, 0, 0, 0, 0, 0, 0	// CR3 per slot
+state:	.long 0, 0, 0, 0, 0, 0, 0	// FREE/READY/RUNNING
+slock:	.long 0			// guards all of the above
+cpu_mask:
+	.long 0			// CPUs seen marking user code
 cnt_a:	.long 0
 cnt_b:	.long 0

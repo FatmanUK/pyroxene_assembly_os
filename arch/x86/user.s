@@ -97,11 +97,14 @@ uprobe:
 uloop_end:
 
 ufault:				// ring-3 fault: contain it
-	cmpl $0, isolf		// frame: [vec][err][eip][cs]
-	jne 1f			// [eflags][esp][ss]
-	movl $1, isolf
+	movl $1, %eax		// frame: [vec][err][eip][cs]
+	xchgl %eax, isolf	// [eflags][esp][ss]
+	testl %eax, %eax
+	jnz 1f
+	call con_lock		// IRQs are off (int gate)
 	movl $i_ok, %esi
 	call con_puts
+	call con_unlock
 1:
 	movl $upark, %eax
 	movl %eax, 8(%esp)	// eip: ring-0 park stub
@@ -115,6 +118,7 @@ upark:				// dead task: ring-0 idle
 	jmp upark
 
 sys_mark:			// %ebx: 0 -> cnt_a, else cnt_b
+	orl $1, cpu_mask	// UP: CPU 0 marked
 	cmpl $0, %ebx
 	jne 1f
 	incl cnt_a
@@ -126,11 +130,14 @@ sys_mark:			// %ebx: 0 -> cnt_a, else cnt_b
 	je 3f
 	cmpl $0, cnt_b
 	je 3f
-	cmpl $0, umsg
-	jne 3f
-	movl $1, umsg
+	movl $1, %eax		// claim the one-time print
+	xchgl %eax, umsg
+	testl %eax, %eax
+	jnz 3f
+	call con_lock		// IRQs are off (int gate)
 	movl $u_ok, %esi
 	call con_puts
+	call con_unlock
 3:
 	ret
 

@@ -121,6 +121,7 @@ t_ip:	.asciz " ip="
 t_nl:	.asciz "\r\n"
 
 	.section .data
+	.global idtr		// APs lidt the shared IDT
 	.balign 8
 idtr:	.word 64 * 16 - 1	// exceptions, IRQs, syscall
 	.quad idt

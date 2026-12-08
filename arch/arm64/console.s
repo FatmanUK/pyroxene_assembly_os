@@ -11,7 +11,22 @@
 
 	.section .text
 	.global con_init, con_putc, con_puts, con_puthex
-	.global con_getc
+	.global con_getc, con_lock, con_unlock
+
+con_lock:			// MP print lock: take only
+	ldr x9, =conlk		// with IRQs off (a preempted
+1:				// holder deadlocks spinners).
+	ldaxr w10, [x9]		// Clobbers x9-x11.
+	cbnz w10, 1b
+	mov w10, #1
+	stxr w11, w10, [x9]
+	cbnz w11, 1b
+	ret
+
+con_unlock:
+	ldr x9, =conlk
+	stlr wzr, [x9]
+	ret
 
 con_init:
 	ldr x9, =0x09000000
@@ -75,3 +90,7 @@ con_puthex:			// x0 value, 16 hex digits
 
 	.section .rodata
 hexdig:	.ascii "0123456789abcdef"
+
+	.section .data
+	.balign 4
+conlk:	.long 0

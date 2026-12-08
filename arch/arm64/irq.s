@@ -94,11 +94,15 @@ irq_body:			// ack, tick, rearm, switch
 	b.eq 9f
 	cmp w1, #30
 	b.ne 8f
+	mrs x10, mpidr_el1	// only the BSP counts time
+	and x10, x10, #0xff
+	cbnz x10, 7f
 	ldr x10, =ticks
 	ldr x11, [x10]
 	add x11, x11, #1
 	str x11, [x10]
-	ldr x10, =tval		// rearm the timer
+7:
+	ldr x10, =tval		// rearm this CPU's timer
 	ldr x11, [x10]
 	msr cntp_tval_el0, x11
 8:
@@ -108,27 +112,8 @@ irq_body:			// ack, tick, rearm, switch
 	ldr x9, =sched_on
 	ldr w9, [x9]
 	cbz w9, 1f
-	ldr x9, =cur		// save SP, pick next slot
-	ldr w10, [x9]
-	ldr x11, =task_sp
-	mov x12, sp
-	str x12, [x11, x10, lsl #3]
-	add w10, w10, #1
-	cmp w10, #4
-	b.lo 2f
-	mov w10, #0
-2:
-	str w10, [x9]
-	ldr x12, =task_root	// its address space
-	ldr x13, [x12, x10, lsl #3]
-	msr ttbr0_el1, x13
-	isb
-	tlbi vmalle1		// no ASIDs yet: flush
-	dsb ish
-	isb
-	ldr x12, [x11, x10, lsl #3]
-	mov sp, x12
-1:
+	b sched_pick		// stack-free; switches SP and
+1:				// returns to irq_handler
 	ret
 
 irq_wait:			// sleep until 5 ticks passed

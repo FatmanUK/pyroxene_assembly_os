@@ -3,9 +3,12 @@
 // below 1 MiB, then wake each AP with INIT + SIPI + SIPI
 // through the LAPIC ICR, one at a time so the single
 // mailbox stack slot (0x6f08) is race-free. Each AP climbs
-// to long mode on the BSP's page tables, bumps cpu_count
-// and parks. Delays and timeouts ride the LAPIC tick (BSP
-// IRQs are on by now). The scheduler stays BSP-only.
+// to long mode on the BSP's page tables, takes the kernel
+// GDT/IDT and its own TSS (ltr marks a descriptor busy, so
+// each CPU owns one), bumps cpu_count, starts its LAPIC
+// timer from the BSP's calibration and idles with IRQs on
+// — from there the shared scheduler picks it up. Delays
+// and timeouts ride the LAPIC tick (BSP IRQs are on).
 
 	.code64
 	.section .text
@@ -88,9 +91,28 @@ ap_wait:			// cpu_count > id, or timeout
 	ret
 
 ap_entry:			// 64-bit, BSP tables, own stack
-	lock incl cpu_count(%rip)
+	lgdt gdtr(%rip)		// kernel GDT, not the boot one
+	pushq $0x08
+	leaq 1f(%rip), %rax
+	pushq %rax
+	lretq
 1:
-	cli
+	movw $0x10, %ax
+	movw %ax, %ds
+	movw %ax, %es
+	movw %ax, %ss
+	movl $LAPIC, %edx	// my id -> my TSS selector
+	movl 0x20(%rdx), %ecx
+	shrl $24, %ecx
+	movl %ecx, %eax
+	shll $4, %eax
+	addl $0x28, %eax
+	ltr %ax
+	lidt idtr(%rip)		// shared IDT
+	lock incl cpu_count(%rip)
+	call lapic_init_ap	// own tick; scheduler takes
+	sti			// over at sched_start
+1:
 	hlt
 	jmp 1b
 
@@ -103,6 +125,7 @@ tramp:
 tramp_end:
 
 	.section .data
+	.global cpu_count
 	.balign 4
 cpu_count:
 	.long 1			// the BSP

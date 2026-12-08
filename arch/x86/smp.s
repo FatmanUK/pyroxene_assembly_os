@@ -10,3 +10,9 @@
 
 smp_init:
 	ret
+
+	.section .data
+	.global cpu_count	// mp_check wants a CPU count
+	.balign 4
+cpu_count:
+	.long 1

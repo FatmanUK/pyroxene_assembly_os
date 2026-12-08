@@ -58,12 +58,12 @@ check() {
 	fi
 }
 
-WANTS=("${BASE[@]}")
+WANTS=("${BASE[@]}" "PYROXENE MP x1 OK")
 check x86 "PYROXENE X86 BOOT OK" \
 	qemu-system-i386 -display none -serial stdio \
 	-no-reboot -drive format=raw,file=build/x86/os.img
 
-WANTS=("${BASE[@]}" "PYROXENE SMP x4 OK")
+WANTS=("${BASE[@]}" "PYROXENE SMP x4 OK" "PYROXENE MP x4 OK")
 check amd64 "PYROXENE AMD64 BOOT OK" \
 	qemu-system-x86_64 -smp 4 -display none -serial stdio \
 	-no-reboot -drive format=raw,file=build/amd64/os.img

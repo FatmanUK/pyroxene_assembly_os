@@ -92,6 +92,7 @@ entry:
 	bl sched_init
 	bl sched_start
 	bl sched_check
+	bl mp_check		// user code on every CPU
 	bl shell_run		// never returns; its 'trap'
 1:				// command raises the
 	wfe			// deliberate breakpoint

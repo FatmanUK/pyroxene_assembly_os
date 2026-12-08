@@ -16,33 +16,53 @@
 	.code64
 	.section .text
 	.global user_init, sys_init, user_load, ufault
-	.global ucode, ucode_probe
+	.global ucode, ucode_probe, gdtr
 
 user_init:
-	leaq tss(%rip), %rdi	// zero the TSS (.bss is not
+	leaq tss(%rip), %rdi	// zero 4 TSSes (.bss is not
 	xorl %eax, %eax		// zeroed at load)
-	movl $13, %ecx
+	movl $52, %ecx
 	rep stosq
-	movw $104, tss + 102(%rip)	// iomap base: none
-	leaq tss(%rip), %rax	// patch TSS descriptor base
-	movw %ax, gdt + 0x28 + 2(%rip)
-	shrq $16, %rax
-	movb %al, gdt + 0x28 + 4(%rip)
-	movb %ah, gdt + 0x28 + 7(%rip)
-	shrq $16, %rax
-	movl %eax, gdt + 0x28 + 8(%rip)
+	xorl %ecx, %ecx		// patch all 4 descriptors
+1:
+	call tss_desc
+	incl %ecx
+	cmpl $4, %ecx
+	jb 1b
 	lgdt gdtr(%rip)
 	pushq $0x08		// reload CS from the new GDT
-	leaq 1f(%rip), %rax
+	leaq 2f(%rip), %rax
 	pushq %rax
 	lretq
-1:
+2:
 	movw $0x10, %ax
 	movw %ax, %ds
 	movw %ax, %es
 	movw %ax, %ss
-	movw $0x28, %ax
+	movw $0x28, %ax		// BSP TSS; APs ltr their own
 	ltr %ax
+	ret
+
+tss_desc:		// GDT TSS descriptor for CPU %ecx
+	pushq %rcx	// (each CPU needs its own: ltr
+	imulq $104, %rcx, %rax	// marks a descriptor busy)
+	leaq tss(%rip), %rdx
+	addq %rax, %rdx		// this CPU's TSS base
+	movw $104, 102(%rdx)	// iomap base: none
+	imulq $16, %rcx, %rax
+	leaq gdt + 0x28(%rip), %rdi
+	addq %rax, %rdi		// its 16-byte descriptor
+	movw $103, (%rdi)	// limit
+	movq %rdx, %rax
+	movw %ax, 2(%rdi)	// base 15:0
+	shrq $16, %rax
+	movb %al, 4(%rdi)
+	movb $0x89, 5(%rdi)	// available 64-bit TSS
+	movb %ah, 7(%rdi)
+	shrq $16, %rax
+	movl %eax, 8(%rdi)	// base 63:32
+	movl $0, 12(%rdi)
+	popq %rcx
 	ret
 
 sys_init:
@@ -115,11 +135,14 @@ uprobe:
 uloop_end:
 
 ufault:				// ring-3 fault: contain it
-	cmpl $0, isolf(%rip)	// frame: [vec][err][rip][cs]
-	jne 1f			// [rflags][rsp][ss]
-	movl $1, isolf(%rip)
+	movl $1, %eax		// frame: [vec][err][rip][cs]
+	xchgl %eax, isolf(%rip)	// [rflags][rsp][ss]
+	testl %eax, %eax
+	jnz 1f
+	call con_lock		// IRQs are off (int gate)
 	leaq i_ok(%rip), %rsi
 	call con_puts
+	call con_unlock
 1:
 	leaq upark(%rip), %rax
 	movq %rax, 16(%rsp)	// rip: ring-0 park stub
@@ -136,22 +159,30 @@ upark:				// dead task: ring-0 idle
 	jmp upark
 
 sys_mark:			// %rdi: 0 -> cnt_a, else cnt_b
+	movl $0xfee00020, %eax	// record this CPU in the MP
+	movq %rax, %rcx		// mask (LAPIC id reg)
+	movl (%rcx), %ecx
+	shrl $24, %ecx
+	lock btsl %ecx, cpu_mask(%rip)
 	testq %rdi, %rdi
 	jnz 1f
-	incl cnt_a(%rip)
+	lock incl cnt_a(%rip)
 	jmp 2f
 1:
-	incl cnt_b(%rip)
+	lock incl cnt_b(%rip)
 2:
 	cmpl $0, cnt_a(%rip)
 	je 3f
 	cmpl $0, cnt_b(%rip)
 	je 3f
-	cmpl $0, umsg(%rip)
-	jne 3f
-	movl $1, umsg(%rip)
+	movl $1, %eax		// claim the one-time print
+	xchgl %eax, umsg(%rip)
+	testl %eax, %eax
+	jnz 3f
+	call con_lock		// IRQs are off (int gate)
 	leaq u_ok(%rip), %rsi
 	call con_puts
+	call con_unlock
 3:
 	ret
 
@@ -166,10 +197,9 @@ gdt:	.quad 0
 	.quad 0x00cf92000000ffff	// 0x10 kernel data
 	.quad 0x00cff2000000ffff	// 0x18 user data (0x1b)
 	.quad 0x00affa000000ffff	// 0x20 user code 64 (0x23)
-	.word 103, 0			// 0x28 TSS: limit, base
-	.byte 0, 0x89, 0x00, 0		// (base patched at init)
-	.long 0, 0
-gdtr:	.word 7 * 8 - 1
+	.skip 4 * 16		// 0x28/38/48/58: per-CPU TSS
+				// descriptors (tss_desc)
+gdtr:	.word 0x28 + 4 * 16 - 1
 	.quad gdt
 umsg:	.long 0
 isolf:	.long 0
@@ -181,4 +211,4 @@ ucode_probe:
 	.section .bss
 	.global tss
 	.balign 8
-tss:	.skip 104
+tss:	.skip 4 * 104		// one per CPU

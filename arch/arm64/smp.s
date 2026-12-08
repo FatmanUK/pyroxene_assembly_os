@@ -85,8 +85,10 @@ ap_entry:			// EL1, MMU off; x0 = stack top
 	add w10, w10, #1
 	stxr w11, w10, [x9]
 	cbnz w11, 1b
-2:
-	wfi
+	bl trap_init		// this CPU's VBAR_EL1
+	bl irq_init		// banked GIC + own timer;
+2:				// the scheduler takes over
+	wfi			// at sched_start
 	b 2b
 
 	.section .rodata
@@ -94,6 +96,7 @@ s_smp:	.asciz "PYROXENE SMP x"
 s_ok:	.asciz " OK\r\n"
 
 	.section .data
+	.global cpu_count
 	.balign 4
 cpu_count:
 	.long 1			// the boot CPU

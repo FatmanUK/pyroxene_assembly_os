@@ -9,7 +9,7 @@
 
 	.code64
 	.section .text
-	.global irq_init, irq_wait
+	.global irq_init, irq_wait, lapic_init_ap
 
 	.set PICM_CMD, 0x20
 	.set PICM_DAT, 0x21
@@ -49,9 +49,23 @@ lapic_init:
 	movl $0x12f, 0xf0(%rdx)	// SVR: enable, spurious 0x2f
 	movl $0xb, 0x3e0(%rdx)	// timer divide: by 1
 	call lapic_cal		// -> %eax counts per 10 ms
+	movl %eax, lapic_hz(%rip)	// for the APs
 	movl $LAPIC, %edx
 	movl $0x20020, 0x320(%rdx) // LVT: periodic, vec 0x20
 	movl %eax, 0x380(%rdx)	// initial count: starts it
+	ret
+
+lapic_init_ap:			// this AP's tick, from the
+	movl $0x1b, %ecx	// BSP's calibration
+	rdmsr
+	orl $0x800, %eax
+	wrmsr
+	movl $LAPIC, %edx
+	movl $0x12f, 0xf0(%rdx)
+	movl $0xb, 0x3e0(%rdx)
+	movl $0x20020, 0x320(%rdx)
+	movl lapic_hz(%rip), %eax
+	movl %eax, 0x380(%rdx)
 	ret
 
 lapic_cal:			// LAPIC counts per 10 ms
@@ -106,28 +120,21 @@ irq0_stub:
 	pushq %r13
 	pushq %r14
 	pushq %r15
+	movl $LAPIC, %eax
+	movl 0x20(%rax), %ebx	// this CPU's LAPIC id
+	shrl $24, %ebx
+	jnz 1f			// only the BSP counts time
 	incl ticks(%rip)
-	movl $LAPIC, %eax	// LAPIC EOI
-	movl $0, 0xb0(%rax)
-	cmpl $0, sched_on(%rip)
-	je 1f
-	movl cur(%rip), %edx	// save SP, pick next slot
-	leaq task_sp(%rip), %rcx
-	movq %rsp, (%rcx,%rdx,8)
-	incl %edx
-	cmpl $4, %edx
-	jb 2f
-	xorl %edx, %edx
-2:
-	movl %edx, cur(%rip)
-	leaq kstack(%rip), %rax		// RSP0 for ring-3
-	movq (%rax,%rdx,8), %rax	// re-entry
-	movq %rax, tss + 4(%rip)
-	leaq task_root(%rip), %rax	// its address space
-	movq (%rax,%rdx,8), %rax
-	movq %rax, %cr3
-	movq (%rcx,%rdx,8), %rsp
 1:
+	movl $0, 0xb0(%rax)	// LAPIC EOI
+	cmpl $0, sched_on(%rip)
+	je 2f
+	movq %rsp, %rdi		// pick next slot; the lock is
+	movl %ebx, %esi		// held until we are off this
+	call sched_pick		// stack (another CPU may
+	movq %rax, %rsp		// resume it immediately)
+	movl $0, slock(%rip)
+2:
 	popq %r15
 	popq %r14
 	popq %r13
@@ -165,3 +172,5 @@ t_ok:	.asciz "PYROXENE TICK OK\r\n"
 	.global ticks
 	.balign 4
 ticks:	.long 0
+lapic_hz:
+	.long 0			// BSP-calibrated 10 ms count
