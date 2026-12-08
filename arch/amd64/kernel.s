@@ -12,6 +12,8 @@ _start:
 	leaq banner(%rip), %rsi
 	call con_puts
 	call mem_init
+	call vm_init
+	call vm_test
 	call pmm_init
 	call pmm_test
 	call irq_init
