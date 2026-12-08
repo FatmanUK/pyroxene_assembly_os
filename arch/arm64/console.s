@@ -1,6 +1,9 @@
 // Pyroxene arm64 console: PL011 UART backend (QEMU virt,
-// data register 0x09000000; no init needed under QEMU —
-// real-hardware bring-up is future work).
+// base 0x09000000). con_init programs the UART for real
+// hardware: 115200 8N1 with FIFOs, assuming the 24 MHz
+// UARTCLK QEMU virt provides (a real board's clock may
+// differ; read it from the DTB when real hardware lands).
+// con_putc waits for FIFO space (QEMU never fills it).
 // Convention: con_putc char in w0; con_puts string in x0;
 // con_puthex value in x0, 16 digits, leading zeros kept.
 // All con_* may clobber x0 and x9-x15; they preserve
@@ -11,10 +14,26 @@
 	.global con_getc
 
 con_init:
+	ldr x9, =0x09000000
+1:
+	ldr w10, [x9, #0x18]	// FR: drain while BUSY
+	tbnz w10, #3, 1b
+	str wzr, [x9, #0x30]	// CR: disable
+	mov w10, #13		// 24 MHz / (16 * 115200)
+	str w10, [x9, #0x24]	// IBRD
+	mov w10, #1		// frac: 0.0208 * 64 + 0.5
+	str w10, [x9, #0x28]	// FBRD
+	mov w10, #0x70		// LCRH: 8N1, FIFO enable
+	str w10, [x9, #0x2c]
+	mov w10, #0x301		// CR: UARTEN | TXE | RXE
+	str w10, [x9, #0x30]
 	ret
 
-con_putc:			// char in w0
-	ldr x9, =0x09000000
+con_putc:			// char in w0; x15 scratch —
+	ldr x9, =0x09000000	// x10-x14 belong to the
+1:				// string/hex callers
+	ldr w15, [x9, #0x18]	// FR: wait while TXFF
+	tbnz w15, #5, 1b
 	str w0, [x9]
 	ret
 

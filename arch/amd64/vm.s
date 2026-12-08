@@ -28,6 +28,13 @@ vm_init:
 	addq $0x1fffff, %rdx	// 2 MiB entries needed
 	shrq $21, %rdx
 	call vm_fill
+	// LAPIC MMIO at 0xfee00000 (GiB 3, PD entry 503):
+	// uncached (PCD|PWT), kernel-only — never WB RAM.
+	leaq pds + 3 * 4096(%rip), %rax
+	orq $7, %rax
+	movq %rax, pdpt + 24(%rip)
+	movl $0xfee0009b, %eax	// P|RW|PWT|PCD|PS (movl:
+	movq %rax, pds + 3 * 4096 + 503 * 8(%rip) // zero-ext)
 	leaq pml4(%rip), %rax
 	movq %rax, %cr3
 	ret
