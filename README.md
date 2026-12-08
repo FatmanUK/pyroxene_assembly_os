@@ -1,0 +1,88 @@
+# Pyroxene
+
+A bare-metal operating system written entirely in assembly,
+targeting **amd64**, **arm64** and **x86 (32-bit)** from one
+unified source tree. Developed and regression-tested against
+QEMU; the amd64/arm64 UEFI path is the road to real hardware
+(IP-KVM driven) later.
+
+## What it does today
+
+Each architecture boots to the same feature set, proven by
+the smoke test on every run:
+
+- **Boot**: BIOS MBR with mode climb (x86: protected mode;
+  amd64: long mode) or Linux-Image-protocol flat binary
+  (arm64), plus a **UEFI** path (amd64: `BOOTX64.EFI`
+  loader; arm64: `kernel.bin` is simultaneously a Linux
+  Image and a PE/COFF UEFI application).
+- **Memory discovery**: E820 in real mode (x86/amd64, and
+  synthesized from the UEFI memory map on that path); DTB
+  walk (arm64).
+- **Virtual memory**: full-RAM identity map — x86 4 MiB PSE
+  pages, amd64 2 MiB pages (4 GiB cap), arm64 1 GiB blocks
+  with MMU + caches at EL1.
+- **Physical allocator**: bitmap with alloc/free.
+- **Interrupts & time**: LAPIC timer (amd64), PIC+PIT 100 Hz
+  (x86), GICv2 + EL1 generic timer (arm64).
+- **Exceptions**: runtime-filled IDTs / VBAR_EL1 table with
+  a dump-and-halt trap handler.
+- **Scheduler**: preemptive round robin on the timer tick.
+- **User mode**: the demo tasks run at ring 3 / EL0 and can
+  only advance via syscalls (`int $0x30` / `svc #0`).
+- **SMP**: 4 CPUs — INIT/SIPI trampoline (amd64), PSCI
+  CPU_ON (arm64); secondaries check in and park. x86 stays
+  uniprocessor by design.
+- **Shell**: polled serial monitor (`help ticks mem peek
+  poke trap`).
+
+## Build & run
+
+Toolchain: clang/lld 18 (every source is GAS syntax,
+assembled by clang's integrated assembler per target
+triple), llvm-objcopy, qemu-system-{i386,x86_64,aarch64},
+and OVMF/AAVMF firmware for the UEFI targets.
+
+```
+make                 # build everything into build/<arch>/
+make run-amd64       # boot in QEMU, serial on stdio
+make run-arm64
+make run-x86
+make run-uefi-amd64  # OVMF pflash + vvfat ESP
+make run-uefi-arm64  # AAVMF, -M virt,acpi=off (DTB table)
+make smoke           # all five boots, asserted line by line
+```
+
+Quit interactive runs with Ctrl-C (QEMU never exits on a
+halted guest). The shell's `trap` command deliberately ends
+the session with the trap dump.
+
+## Layout
+
+```
+arch/<arch>/     per-arch sources (same file names serve
+                 the same role on every arch)
+arch/*.ld        shared linker scripts (boot sector, kernel,
+                 AP trampoline, UEFI app)
+scripts/smoke.sh the regression gate: five QEMU boots, each
+                 must print the full feature checklist and
+                 drive the shell to the trap dump
+build/<arch>/    outputs (gitignored)
+```
+
+Project memory lives in `BOOTSTRAP.md` (state of play,
+golden code blocks, verification log) and `CLAUDE.md`
+(standing orders, architecture notes, accumulated traps).
+
+## Conventions
+
+- One syntax everywhere: GAS, AT&T dialect on x86.
+- Code ≤70 columns, 8-character tabs, functions ≤40 lines.
+- Console API per arch (`con_init/putc/puts/puthex/getc`);
+  register conventions are documented at the top of each
+  `console.s`.
+- Syscall ABI: number in `%eax`/`%rax`/`x8`, argument in
+  `%ebx`/`%rdi`/`x0`; 1 = getticks, 2 = mark(n).
+- Every milestone lands as one GPG-signed commit whose
+  message records what was *found*, with the smoke test
+  green across all five boots.

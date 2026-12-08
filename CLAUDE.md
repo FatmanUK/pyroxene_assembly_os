@@ -11,6 +11,9 @@ real hardware (IP-KVM) is available.
   Claude plans directory) — forward work only.
   Landed work goes to `BOOTSTRAP.md` §2; traps and lessons
   go here.
+- Keep `README.md` up to date: every milestone's records
+  step checks it still describes the feature set, build
+  targets and conventions.
 - Commits are GPG-signed with the agent key, passed
   per-commit (`--gpg-sign=D6BC665B6A4A9F4314AA474B91D1F5FFE7745FB4`).
   Never push unless directly asked.
