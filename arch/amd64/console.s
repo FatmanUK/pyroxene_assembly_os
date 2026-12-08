@@ -7,6 +7,7 @@
 	.code64
 	.section .text
 	.global con_init, con_putc, con_puts, con_puthex
+	.global con_getc
 
 	.set COM1, 0x3f8
 
@@ -50,6 +51,16 @@ con_puts:			// %rsi -> NUL-terminated
 	call con_putc
 	jmp con_puts
 1:
+	ret
+
+con_getc:			// polled RX -> char in %al
+	movw $COM1+5, %dx
+1:
+	inb %dx, %al
+	testb $1, %al		// data ready?
+	jz 1b
+	movw $COM1, %dx
+	inb %dx, %al
 	ret
 
 con_puthex:			// %rax value, 16 hex digits

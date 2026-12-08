@@ -8,6 +8,7 @@
 
 	.section .text
 	.global con_init, con_putc, con_puts, con_puthex
+	.global con_getc
 
 con_init:
 	ret
@@ -27,6 +28,15 @@ con_puts:			// x0 -> NUL-terminated
 	b 1b
 2:
 	ldp x29, x30, [sp], #16
+	ret
+
+con_getc:			// polled RX -> char in w0
+	ldr x9, =0x09000000
+1:
+	ldr w10, [x9, #0x18]	// PL011 FR
+	tbnz w10, #4, 1b	// RXFE: empty
+	ldr w0, [x9]		// DR
+	and w0, w0, #0xff
 	ret
 
 con_puthex:			// x0 value, 16 hex digits

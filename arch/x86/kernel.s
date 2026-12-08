@@ -21,9 +21,9 @@ _start:
 	call sched_init
 	call sched_start
 	call sched_check
-	int3			// trap-path self-test
-1:
-	hlt
+	call shell_run		// never returns; its 'trap'
+1:				// command raises the
+	hlt			// deliberate breakpoint
 	jmp 1b
 
 	.section .rodata

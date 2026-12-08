@@ -41,9 +41,9 @@ entry:
 	bl sched_init
 	bl sched_start
 	bl sched_check
-	brk #0			// trap-path self-test
-1:
-	wfe
+	bl shell_run		// never returns; its 'trap'
+1:				// command raises the
+	wfe			// deliberate breakpoint
 	b 1b
 
 	.section .rodata

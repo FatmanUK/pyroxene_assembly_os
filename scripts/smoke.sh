@@ -14,13 +14,18 @@ fail=0
 # Every boot must emit the banner plus each of these, in
 # any order; the TRAP line prints last and ends the poll.
 WANTS=("PYROXENE MEM" "PYROXENE VM OK" "REUSE OK" \
-	"PYROXENE TICK OK" "PYROXENE SCHED OK" "PYROXENE TRAP")
+	"PYROXENE TICK OK" "PYROXENE SCHED OK" "pyx>" \
+	"PYROXENE TRAP")
 
-# check NAME BANNER CMD...
+# check NAME BANNER CMD... — feeds 'trap' to the shell on
+# stdin after boot (delayed: bytes sent before the x86
+# UART init would be wiped by its FIFO clear), driving the
+# RX path, parser and trap dump on every run.
 check() {
 	local name=$1 banner=$2 last="PYROXENE TRAP"
 	shift 2
-	"$@" > "$out/$name.log" 2>&1 &
+	( sleep 2; printf 'trap\r' ) | \
+		"$@" > "$out/$name.log" 2>&1 &
 	local pid=$!
 	local i w missing=""
 	for i in $(seq 1 100); do
