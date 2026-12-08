@@ -67,9 +67,18 @@ $(B)/%.o: arch/%.s
 $(B)/%/boot.elf: $(B)/%/boot.o arch/boot.ld
 	$(LLD) -T arch/boot.ld -o $@ $<
 
-$(B)/%/kernel.elf: $(addprefix $(B)/%/,$(KOBJS)) \
+# Explicit per-arch kernel links: the entry object must
+# stay FIRST in the link line (KBASE), and arm64 adds
+# fdt.o — a pattern rule cannot keep both properties.
+$(B)/amd64/kernel.elf: $(addprefix $(B)/amd64/,$(KOBJS)) \
 		arch/kernel.ld
-	$(LLD) --defsym KBASE=$(KBASE_$*) \
+	$(LLD) --defsym KBASE=$(KBASE_amd64) \
+		-T arch/kernel.ld -o $@ $(filter %.o,$^)
+
+$(B)/arm64/kernel.elf: \
+		$(addprefix $(B)/arm64/,$(KOBJS) fdt.o) \
+		arch/kernel.ld
+	$(LLD) --defsym KBASE=$(KBASE_arm64) \
 		-T arch/kernel.ld -o $@ $(filter %.o,$^)
 
 $(B)/%/boot.bin: $(B)/%/boot.elf

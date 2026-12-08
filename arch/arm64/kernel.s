@@ -76,10 +76,12 @@ entry:
 	str x0, [x1]
 	ldr x0, =stack_top
 	mov sp, x0
-	bl con_init
+	bl fdt_early		// UART base/clock BEFORE the
+	bl con_init		// console comes up
 	bl trap_init
 	ldr x0, =banner
 	bl con_puts
+	bl fdt_report		// what the DTB walk found
 	bl mem_init
 	bl vm_init
 	bl vm_test

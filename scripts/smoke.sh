@@ -60,14 +60,17 @@ check() {
 
 MP4=("PYROXENE SMP x4 OK" "PYROXENE MP x4 OK")
 PGE="PYROXENE TLB PGE OK"
-ASID="PYROXENE TLB ASID OK"
+# arm64 asserts the DTB discovery with QEMU virt's exact
+# values alongside the ASID line.
+A64=("PYROXENE TLB ASID OK" \
+	"PYROXENE DTB UART base=0000000009000000 clk=00000000016e3600")
 
 WANTS=("${BASE[@]}" "${MP4[@]}" "$PGE")
 check amd64 "PYROXENE AMD64 BOOT OK" \
 	qemu-system-x86_64 -smp 4 -display none -serial stdio \
 	-no-reboot -drive format=raw,file=build/amd64/os.img
 
-WANTS=("${BASE[@]}" "${MP4[@]}" "$ASID")
+WANTS=("${BASE[@]}" "${MP4[@]}" "${A64[@]}")
 check arm64 "PYROXENE ARM64 BOOT OK" \
 	qemu-system-aarch64 -M virt -cpu cortex-a57 -smp 4 \
 	-display none -serial stdio \
@@ -81,7 +84,7 @@ check uefi-amd64 "PYROXENE AMD64 BOOT OK" \
 	-drive if=pflash,format=raw,file=build/amd64/OVMF_VARS.fd \
 	-drive format=raw,file=fat:rw:build/amd64/esp
 
-WANTS=("${BASE[@]}" "${MP4[@]}" "$ASID")
+WANTS=("${BASE[@]}" "${MP4[@]}" "${A64[@]}")
 check uefi-arm64 "PYROXENE ARM64 BOOT OK" \
 	qemu-system-aarch64 -M virt,acpi=off -cpu cortex-a57 \
 	-smp 4 -display none -serial stdio \

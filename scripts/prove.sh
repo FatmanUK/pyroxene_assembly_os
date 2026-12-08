@@ -126,7 +126,10 @@ Q_UARM="qemu-system-aarch64 -M virt,acpi=off -cpu cortex-a57 \
 MP4=("PYROXENE SMP x4 OK" "PYROXENE MP x4 OK")
 MP1=("PYROXENE SMP x1 OK" "PYROXENE MP x1 OK")
 PGE="PYROXENE TLB PGE OK"
-ASID="PYROXENE TLB ASID OK"
+# arm64 asserts the DTB discovery with QEMU virt's exact
+# values alongside the ASID line.
+A64=("PYROXENE TLB ASID OK" \
+	"PYROXENE DTB UART base=0000000009000000 clk=00000000016e3600")
 
 matrix() {
 	local m
@@ -134,23 +137,23 @@ matrix() {
 		run amd64-$m feed_trap $Q_A64 -smp 4 -m $m
 		chk amd64-$m "${BASE[@]}" "${MP4[@]}" "$PGE"
 		run arm64-$m feed_trap $Q_ARM -smp 4 -m $m
-		chk arm64-$m "${BASE[@]}" "${MP4[@]}" "$ASID"
+		chk arm64-$m "${BASE[@]}" "${MP4[@]}" "${A64[@]}"
 	done
 	# single CPU: bring-up AND scheduler must degrade
 	run amd64-up feed_trap $Q_A64 -smp 1
 	chk amd64-up "${BASE[@]}" "${MP1[@]}" "$PGE"
 	run arm64-up feed_trap $Q_ARM -smp 1
-	chk arm64-up "${BASE[@]}" "${MP1[@]}" "$ASID"
+	chk arm64-up "${BASE[@]}" "${MP1[@]}" "${A64[@]}"
 	# UEFI with non-default RAM
 	run uefi-amd64-3G feed_trap $Q_UA64 -smp 4 -m 3G
 	chk uefi-amd64-3G "${BASE[@]}" "${MP4[@]}" "$PGE"
 	run uefi-arm64-3G feed_trap $Q_UARM -smp 4 -m 3G
-	chk uefi-arm64-3G "${BASE[@]}" "${MP4[@]}" "$ASID"
+	chk uefi-arm64-3G "${BASE[@]}" "${MP4[@]}" "${A64[@]}"
 	# RAM above 4 GiB: pmm lives in the high region
 	run amd64-6G feed_trap $Q_A64 -smp 4 -m 6G
 	chk amd64-6G "${BASE[@]}" "${MP4[@]}" "$PGE"
 	run arm64-6G feed_trap $Q_ARM -smp 4 -m 6G
-	chk arm64-6G "${BASE[@]}" "${MP4[@]}" "$ASID"
+	chk arm64-6G "${BASE[@]}" "${MP4[@]}" "${A64[@]}"
 	run uefi-amd64-6G feed_trap $Q_UA64 -smp 4 -m 6G
 	chk uefi-amd64-6G "${BASE[@]}" "${MP4[@]}" "$PGE"
 }

@@ -1,0 +1,333 @@
+// Pyroxene arm64 FDT discovery: generic, print-free walks
+// over the DTB (every field big-endian — rev after each
+// load). fdt_early runs BEFORE con_init and fills the
+// discovery variables the console reads; on any failure
+// the QEMU virt defaults preset in .data survive, so an
+// ELF debug boot without a DTB still runs (same RAM-base
+// fallback as mem.s). mem.s keeps its own single-purpose
+// memory-node walk. fdt_report prints the found values
+// once the console is up — the smoke proof.
+// A "node" handle is the struct offset of its first token
+// AFTER the BEGIN name (aligned); fdt_prop scans a node's
+// properties up to its first subnode or END. The
+// "compatible" property is a NUL-separated string LIST:
+// fdt_node matches any one entry exactly.
+
+	.section .text
+	.global fdt_early, fdt_report, uart_base, uart_clk
+
+	.set T_BEGIN, 1
+	.set T_END, 2
+	.set T_PROP, 3
+	.set T_NOP, 4
+	.set T_STOP, 9
+
+fdt_early:
+	stp x29, x30, [sp, #-16]!
+	ldr x9, =dtb_ptr
+	ldr x0, [x9]
+	bl fdt_chk
+	cbnz x0, 1f
+	mov x0, #0x40000000	// ELF boot: DTB at RAM base
+	bl fdt_chk
+	cbz x0, 9f
+1:
+	ldr w9, [x0, #8]	// off_dt_struct, BE
+	rev w9, w9
+	add x9, x0, x9
+	ldr x10, =fdt_struct
+	str x9, [x10]
+	ldr w9, [x0, #12]	// off_dt_strings, BE
+	rev w9, w9
+	add x9, x0, x9
+	ldr x10, =fdt_str
+	str x9, [x10]
+	bl fdt_uart
+9:
+	ldp x29, x30, [sp], #16
+	ret
+
+fdt_chk:			// x0: candidate -> x0 or 0
+	cbz x0, 2f
+	ldr w1, [x0]		// magic, BE
+	rev w1, w1
+	ldr w2, =0xd00dfeed
+	cmp w1, w2
+	b.eq 2f
+	mov x0, #0
+2:
+	ret
+
+fdt_uart:		// pl011 base + clock -> the vars
+	stp x29, x30, [sp, #-16]!
+	stp x19, x20, [sp, #-16]!
+	ldr x0, =c_pl011
+	bl fdt_node
+	cbz x0, 9f
+	mov x19, x0
+	ldr x1, =p_reg
+	bl fdt_prop
+	cbz x0, 9f
+	cmp x1, #8		// u64 base (2 address cells)
+	b.lo 9f
+	ldr x9, [x0]
+	rev x9, x9
+	ldr x10, =uart_base
+	str x9, [x10]
+	mov x0, x19
+	ldr x1, =p_clocks
+	bl fdt_prop
+	cbz x0, 9f
+	cmp x1, #4		// first clock phandle, u32
+	b.lo 9f
+	ldr w0, [x0]
+	rev w0, w0
+	bl fdt_phandle		// -> the fixed-clock node
+	cbz x0, 9f
+	ldr x1, =p_clkfreq
+	bl fdt_prop
+	cbz x0, 9f
+	cmp x1, #4
+	b.lo 9f
+	ldr w9, [x0]
+	rev w9, w9
+	ldr x10, =uart_clk
+	str x9, [x10]
+9:
+	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+fdt_node:		// x0 compatible entry -> x0 node / 0
+	stp x29, x30, [sp, #-16]!
+	stp x19, x20, [sp, #-16]!
+	stp x21, x22, [sp, #-16]!
+	mov x19, x0		// wanted entry
+	ldr x20, =fdt_struct
+	ldr x20, [x20]		// token cursor
+	mov x21, #0		// current node handle
+1:
+	ldr w9, [x20], #4
+	rev w9, w9
+	cmp w9, #T_BEGIN
+	b.eq 2f
+	cmp w9, #T_PROP
+	b.eq 3f
+	cmp w9, #T_STOP		// END/NOP: keep walking
+	b.ne 1b
+	mov x0, #0		// exhausted: no match
+	b 9f
+2:
+	ldrb w9, [x20], #1	// skip the node name
+	cbnz w9, 2b
+	add x20, x20, #3
+	and x20, x20, #~3
+	mov x21, x20		// its props start here
+	b 1b
+3:
+	ldr w22, [x20], #4	// len, BE
+	rev w22, w22
+	ldr w10, [x20], #4	// nameoff, BE
+	rev w10, w10
+	ldr x11, =fdt_str
+	ldr x11, [x11]
+	add x0, x11, x10
+	ldr x1, =p_compat
+	bl fdt_scmp
+	cbz w0, 4f
+	mov x0, x20		// the list value
+	mov x1, x22
+	mov x2, x19
+	bl fdt_clist
+	cbnz w0, 5f
+4:
+	add x20, x20, x22	// skip the value, align 4
+	add x20, x20, #3
+	and x20, x20, #~3
+	b 1b
+5:
+	mov x0, x21
+9:
+	ldp x21, x22, [sp], #16
+	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+fdt_phandle:		// w0 phandle -> x0 node / 0
+	stp x29, x30, [sp, #-16]!
+	stp x19, x20, [sp, #-16]!
+	stp x21, x22, [sp, #-16]!
+	mov w19, w0		// wanted phandle
+	ldr x20, =fdt_struct
+	ldr x20, [x20]
+	mov x21, #0
+1:
+	ldr w9, [x20], #4
+	rev w9, w9
+	cmp w9, #T_BEGIN
+	b.eq 2f
+	cmp w9, #T_PROP
+	b.eq 3f
+	cmp w9, #T_STOP
+	b.ne 1b
+	mov x0, #0
+	b 9f
+2:
+	ldrb w9, [x20], #1
+	cbnz w9, 2b
+	add x20, x20, #3
+	and x20, x20, #~3
+	mov x21, x20
+	b 1b
+3:
+	ldr w22, [x20], #4	// len, BE
+	rev w22, w22
+	ldr w10, [x20], #4	// nameoff, BE
+	rev w10, w10
+	ldr x11, =fdt_str
+	ldr x11, [x11]
+	add x0, x11, x10
+	ldr x1, =p_phandle
+	bl fdt_scmp
+	cbz w0, 4f
+	cmp w22, #4
+	b.lo 4f
+	ldr w9, [x20]		// value u32, BE
+	rev w9, w9
+	cmp w9, w19
+	b.eq 5f
+4:
+	add x20, x20, x22	// skip the value, align 4
+	add x20, x20, #3
+	and x20, x20, #~3
+	b 1b
+5:
+	mov x0, x21
+9:
+	ldp x21, x22, [sp], #16
+	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+fdt_prop:		// x0 node, x1 name -> x0 value +
+	stp x29, x30, [sp, #-16]!	// x1 len, or 0 + 0
+	stp x19, x20, [sp, #-16]!
+	stp x21, x22, [sp, #-16]!
+	mov x19, x1		// wanted name
+	mov x20, x0		// cursor
+1:
+	ldr w9, [x20], #4
+	rev w9, w9
+	cmp w9, #T_NOP
+	b.eq 1b
+	cmp w9, #T_PROP		// BEGIN/END/STOP: not in
+	b.ne 8f			// this node
+	ldr w21, [x20], #4	// len, BE
+	rev w21, w21
+	ldr w10, [x20], #4	// nameoff, BE
+	rev w10, w10
+	ldr x11, =fdt_str
+	ldr x11, [x11]
+	add x0, x11, x10
+	mov x1, x19
+	bl fdt_scmp
+	cbnz w0, 7f
+	add x20, x20, x21	// skip the value, align 4
+	add x20, x20, #3
+	and x20, x20, #~3
+	b 1b
+7:
+	mov x0, x20		// the value
+	mov x1, x21
+	b 9f
+8:
+	mov x0, #0
+	mov x1, #0
+9:
+	ldp x21, x22, [sp], #16
+	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+fdt_clist:		// x0 list, x1 len, x2 wanted entry
+	stp x29, x30, [sp, #-16]!	// -> w0 1 matched
+	stp x19, x20, [sp, #-16]!
+	stp x21, x22, [sp, #-16]!
+	mov x19, x0
+	add x20, x0, x1		// list end
+	mov x21, x2
+1:
+	cmp x19, x20
+	b.hs 2f
+	mov x0, x19
+	mov x1, x21
+	bl fdt_scmp
+	cbnz w0, 9f
+3:
+	ldrb w9, [x19], #1	// next list entry
+	cbnz w9, 3b
+	b 1b
+2:
+	mov w0, #0
+9:
+	ldp x21, x22, [sp], #16
+	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+fdt_scmp:		// x0 vs x1, NUL-terminated ->
+1:			// w0 1 equal / 0 not. Clobbers
+	ldrb w9, [x0], #1	// x0, x1, x9, x10.
+	ldrb w10, [x1], #1
+	cmp w9, w10
+	b.ne 2f
+	cbnz w9, 1b
+	mov w0, #1
+	ret
+2:
+	mov w0, #0
+	ret
+
+fdt_report:		// the smoke proof: what was found
+	stp x29, x30, [sp, #-16]!
+	ldr x0, =f_uart
+	bl con_puts
+	ldr x9, =uart_base
+	ldr x0, [x9]
+	bl con_puthex
+	ldr x0, =f_clk
+	bl con_puts
+	ldr x9, =uart_clk
+	ldr x0, [x9]
+	bl con_puthex
+	ldr x0, =f_nl
+	bl con_puts
+	ldp x29, x30, [sp], #16
+	ret
+
+	.section .rodata
+c_pl011:
+	.asciz "arm,pl011"
+p_compat:
+	.asciz "compatible"
+p_reg:	.asciz "reg"
+p_clocks:
+	.asciz "clocks"
+p_clkfreq:
+	.asciz "clock-frequency"
+p_phandle:
+	.asciz "phandle"
+f_uart:	.asciz "PYROXENE DTB UART base="
+f_clk:	.asciz " clk="
+f_nl:	.asciz "\r\n"
+
+	.section .data
+	.balign 8
+fdt_struct:
+	.quad 0
+fdt_str:
+	.quad 0
+uart_base:
+	.quad 0x09000000	// QEMU virt defaults: an ELF
+uart_clk:
+	.quad 24000000		// debug boot has no DTB
