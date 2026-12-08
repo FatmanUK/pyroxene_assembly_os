@@ -20,7 +20,13 @@ IMGSZ	:= 16896
 
 QFLAGS		:= -display none -serial stdio -no-reboot
 ARM64_MACH	:= -M virt -cpu cortex-a57 -smp 4
+# acpi=off makes the firmware publish the DTB config table.
+ARM64_UMACH	:= -M virt,acpi=off -cpu cortex-a57 -smp 4
 AMD64_SMP	:= -smp 4
+
+OVMF_CODE	:= /usr/share/OVMF/OVMF_CODE_4M.fd
+OVMF_VARS	:= /usr/share/OVMF/OVMF_VARS_4M.fd
+AAVMF		:= /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
 
 TRIPLE_x86	:= i686-unknown-none-elf
 TRIPLE_amd64	:= x86_64-unknown-none-elf
@@ -30,8 +36,9 @@ KBASE_x86	:= 0x8000
 KBASE_amd64	:= 0x8000
 KBASE_arm64	:= 0x40080000
 
-.PHONY: all amd64 arm64 x86 \
-	run-amd64 run-arm64 run-x86 smoke clean
+.PHONY: all amd64 arm64 x86 uefi-amd64 uefi-arm64 \
+	run-amd64 run-arm64 run-x86 \
+	run-uefi-amd64 run-uefi-arm64 smoke clean
 
 # Keep chained pattern-rule intermediates; the ELFs are
 # wanted for debugging (gdb symbol files).
@@ -39,11 +46,15 @@ KBASE_arm64	:= 0x40080000
 	$(B)/%/boot.bin $(B)/%/kernel.bin \
 	$(B)/%/tramp.elf $(B)/%/tramp.bin
 
-all: amd64 arm64 x86
+all: amd64 arm64 x86 uefi-amd64 uefi-arm64
 
 amd64: $(B)/amd64/os.img
 x86:   $(B)/x86/os.img
 arm64: $(B)/arm64/kernel.bin
+
+uefi-amd64: $(B)/amd64/esp/EFI/BOOT/BOOTX64.EFI \
+	$(B)/amd64/OVMF_VARS.fd
+uefi-arm64: $(B)/arm64/esp/EFI/BOOT/BOOTAA64.EFI
 
 # ---------------- unified rules ---------------------------
 
@@ -79,6 +90,28 @@ $(B)/amd64/smp.o: $(B)/amd64/tramp.bin
 
 $(B)/%/kernel.bin: $(B)/%/kernel.elf
 	$(OBJCOPY) -O binary $< $@
+	truncate -s %16 $@
+
+# ---------------- UEFI -----------------------------------
+
+# BOOTX64.EFI is a hand-written PE (uefi.s) embedding the
+# flat kernel; the arm64 kernel.bin is itself a PE.
+$(B)/amd64/uefi.o: $(B)/amd64/kernel.bin
+
+$(B)/amd64/uefi.elf: $(B)/amd64/uefi.o arch/uefi.ld
+	$(LLD) -T arch/uefi.ld -o $@ $<
+
+$(B)/amd64/esp/EFI/BOOT/BOOTX64.EFI: $(B)/amd64/uefi.elf
+	@mkdir -p $(@D)
+	$(OBJCOPY) -O binary $< $@
+
+$(B)/arm64/esp/EFI/BOOT/BOOTAA64.EFI: $(B)/arm64/kernel.bin
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(B)/amd64/OVMF_VARS.fd:
+	@mkdir -p $(@D)
+	cp $(OVMF_VARS) $@
 
 $(B)/%/os.img: $(B)/%/boot.bin $(B)/%/kernel.bin
 	cat $^ > $@
@@ -97,6 +130,17 @@ run-x86: x86
 run-arm64: arm64
 	$(QEMU_ARM64) $(ARM64_MACH) \
 		-kernel $(B)/arm64/kernel.bin $(QFLAGS)
+
+run-uefi-amd64: uefi-amd64
+	$(QEMU_AMD64) $(AMD64_SMP) $(QFLAGS) \
+		-drive if=pflash,format=raw,readonly=on,file=$(OVMF_CODE) \
+		-drive if=pflash,format=raw,file=$(B)/amd64/OVMF_VARS.fd \
+		-drive format=raw,file=fat:rw:$(B)/amd64/esp
+
+run-uefi-arm64: uefi-arm64
+	$(QEMU_ARM64) $(ARM64_UMACH) $(QFLAGS) \
+		-bios $(AAVMF) \
+		-drive format=raw,file=fat:rw:$(B)/arm64/esp
 
 smoke: all
 	./scripts/smoke.sh

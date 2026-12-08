@@ -20,17 +20,23 @@ BASE=("PYROXENE MEM" "PYROXENE VM OK" "REUSE OK" \
 	"PYROXENE SCHED OK" "pyx>" "PYROXENE TRAP")
 
 # check NAME BANNER CMD... — feeds 'trap' to the shell on
-# stdin after boot (delayed: bytes sent before the x86
-# UART init would be wiped by its FIFO clear), driving the
+# stdin once the prompt shows in the log (bytes sent before
+# the UART init would be wiped by its FIFO clear, and UEFI
+# firmware takes seconds to reach the kernel), driving the
 # RX path, parser and trap dump on every run.
 check() {
 	local name=$1 banner=$2 last="PYROXENE TRAP"
 	shift 2
-	( sleep 2; printf 'trap\r' ) | \
+	( for i in $(seq 1 300); do
+		grep -q "pyx>" "$out/$name.log" 2>/dev/null \
+			&& break
+		sleep 0.2
+	  done
+	  sleep 0.2; printf 'trap\r' ) | \
 		"$@" > "$out/$name.log" 2>&1 &
 	local pid=$!
 	local i w missing=""
-	for i in $(seq 1 100); do
+	for i in $(seq 1 600); do
 		grep -q "$last" "$out/$name.log" && break
 		kill -0 "$pid" 2>/dev/null || break
 		sleep 0.1
@@ -65,5 +71,18 @@ check arm64 "PYROXENE ARM64 BOOT OK" \
 	qemu-system-aarch64 -M virt -cpu cortex-a57 -smp 4 \
 	-display none -serial stdio \
 	-kernel build/arm64/kernel.bin
+
+check uefi-amd64 "PYROXENE AMD64 BOOT OK" \
+	qemu-system-x86_64 -smp 4 -display none -serial stdio \
+	-no-reboot \
+	-drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+	-drive if=pflash,format=raw,file=build/amd64/OVMF_VARS.fd \
+	-drive format=raw,file=fat:rw:build/amd64/esp
+
+check uefi-arm64 "PYROXENE ARM64 BOOT OK" \
+	qemu-system-aarch64 -M virt,acpi=off -cpu cortex-a57 \
+	-smp 4 -display none -serial stdio \
+	-bios /usr/share/qemu-efi-aarch64/QEMU_EFI.fd \
+	-drive format=raw,file=fat:rw:build/arm64/esp
 
 exit $fail
