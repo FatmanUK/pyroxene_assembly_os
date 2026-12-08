@@ -51,6 +51,8 @@ make run-x86
 make run-uefi-amd64  # OVMF pflash + vvfat ESP
 make run-uefi-arm64  # AAVMF, -M virt,acpi=off (DTB table)
 make smoke           # all five boots, asserted line by line
+make prove           # proving harness: static proofs, boot
+                     # matrix, property and negative tests
 ```
 
 Quit interactive runs with Ctrl-C (QEMU never exits on a
@@ -67,6 +69,9 @@ arch/*.ld        shared linker scripts (boot sector, kernel,
 scripts/smoke.sh the regression gate: five QEMU boots, each
                  must print the full feature checklist and
                  drive the shell to the trap dump
+scripts/prove.sh the proving harness: artifact/style proofs,
+                 a RAM/CPU boot matrix, shell-driven
+                 property tests, exact-fault negative tests
 build/<arch>/    outputs (gitignored)
 ```
 

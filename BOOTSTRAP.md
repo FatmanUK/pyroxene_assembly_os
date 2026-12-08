@@ -5,9 +5,11 @@
 Goal: a bare-metal assembly OS booting on amd64, arm64 and
 x86, developed against QEMU, later real hardware via IP-KVM.
 
-Next milestone to be decided (candidates: UEFI/real-
-hardware boot path, LAPIC, real PL011 init, SMP bring-up,
-user mode / privilege separation).
+Next milestone to be decided (candidate pool: IP-KVM /
+real-hardware docs when the hardware arrives, SMP-aware
+scheduler, real memory isolation (per-task address spaces),
+amd64 syscall/sysret fast path, RAM above the amd64 4 GiB
+map cap, x86 LAPIC).
 
 ## 2. State of Play
 
@@ -35,6 +37,22 @@ Scaffold landed and smoke-tested (2026-12-07):
 - Decisions: BIOS legacy boot for now (UEFI is future work
   for real hardware); fixed 32-sector kernel area read by
   the MBR; boot sectors self-pad with `.org 510`.
+- Milestones 9-14 (2026-12-08): user mode (ring-3/EL0 demo
+  tasks, int 0x30 / svc #0 syscalls — nr+arg, getticks and
+  mark; kernel GDT+TSS on x86/amd64 installed before
+  trap_init; arm64 EL0 window at mem_base+2MiB since
+  EL0-writable implies EL1-PXN); LAPIC timer on amd64 (PIT-
+  calibrated, PICs fully masked) and real PL011 init;
+  SMP x4 (INIT/SIPI trampoline at 0x7000 / PSCI CPU_ON via
+  HVC, secondaries park after an atomic check-in, graceful
+  at -smp 1); UEFI boot (hand-written PEs: standalone
+  BOOTX64.EFI embedding the kernel + E820 synthesis from
+  the UEFI map; arm64 kernel.bin dual Image+PE entering the
+  kernel MMU-off with the DTB from the config table);
+  README.md; proving harness (`make prove`: static proofs,
+  RAM/CPU boot matrix, shell property tests, exact-fault
+  negative tests — 20/20). Smoke grew to five boots with a
+  prompt-triggered stdin feed.
 - Milestones 6-8 (2026-12-08): full-RAM identity mapping
   (x86 PSE 4 MiB, amd64 2 MiB pages to a 4 GiB cap, arm64
   MMU+caches with 1 GiB blocks) proven by writing the last
@@ -71,7 +89,10 @@ Scaffold landed and smoke-tested (2026-12-07):
 - ld.lld 18.1.3 — all kernel links
 - llvm-objcopy 18 — ELF → flat binary for BIOS path
 - qemu-system-{i386,x86_64,aarch64} 8.2.2 — test targets
-- GNU make, bash, coreutils (truncate, mktemp)
+- ovmf / qemu-efi-aarch64 2024.02 — UEFI firmware
+  (/usr/share/OVMF/OVMF_CODE_4M.fd + VARS,
+  /usr/share/qemu-efi-aarch64/QEMU_EFI.fd)
+- GNU make, bash, coreutils (truncate, mktemp, od, expand)
 
 ## 4. Golden Code Blocks
 
@@ -93,13 +114,32 @@ Scaffold landed and smoke-tested (2026-12-07):
 - PL011 banner loop: `arch/arm64/kernel.s` — matches the
   proven pre-scaffold probe.
 - QEMU poll-and-kill harness: `scripts/smoke.sh:check()` —
-  QEMU has no clean exit on hlt/wfe.
+  QEMU has no clean exit on hlt/wfe; stdin feed is
+  prompt-triggered off the live log.
+- Kernel GDT+TSS and syscall gate: `arch/{x86,amd64}/user.s`.
+- EL0 window mapping + PI task-loop copy:
+  `arch/arm64/{vm,user}.s`.
+- LAPIC enable/calibrate (PIT-polled): `arch/amd64/irq.s`.
+- Real PL011 bring-up: `arch/arm64/console.s`.
+- Real-mode AP trampoline + one-at-a-time INIT/SIPI:
+  `arch/amd64/{tramp,smp}.s`; PSCI CPU_ON + secondary MMU
+  replay: `arch/arm64/smp.s`.
+- Hand-written PE32+ headers: `arch/amd64/uefi.s` (full
+  loader: map→E820, ExitBootServices retry, relocate+jump)
+  and `arch/arm64/kernel.s` (dual Image+PE stub with
+  config-table DTB lookup and MMU-off handover).
+- Guest-driven property/negative tests:
+  `scripts/prove.sh` (feeder computes addresses from the
+  guest's own boot log).
 
 ## 5. Tested & Passing Status Confirmation
 
-`make smoke` on 2026-12-08 (milestone 8): PASS x86, amd64,
-arm64 — each asserts banner, MEM map, VM OK (last-page
-write), PMM REUSE OK (free/realloc same page), TICK OK,
-SCHED OK (both demo tasks ran), the `pyx>` prompt, and the
-TRAP dump raised by feeding `trap` to the shell over
-stdin. Interactive amd64 session verified ticks/peek/help.
+`make smoke` on 2026-12-08 (milestone 14): PASS x86, amd64,
+arm64, uefi-amd64, uefi-arm64 — each asserts banner, MEM
+map, VM OK, REUSE OK, TICK OK, USER OK (syscall-driven
+counters from ring 3 / EL0), SCHED OK, SMP x4 OK (amd64/
+arm64), the `pyx>` prompt, and the TRAP dump driven over
+stdin. `make prove` on the same date: 20/20 (static proofs,
+512M/3G matrix, -smp 1 degradation, UEFI at 3G, ticks
+monotonicity, poke/peek roundtrip, kernel text readback,
+exact #PF / translation-fault / breakpoint dumps).

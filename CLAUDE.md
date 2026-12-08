@@ -22,14 +22,20 @@ real hardware (IP-KVM) is available.
 
 ## Build & test
 
-- `make` — build all arches into `build/<arch>/`
+- `make` — build all arches into `build/<arch>/`, UEFI
+  artifacts included
 - `make run-amd64 | run-arm64 | run-x86` — boot in QEMU with
-  serial on stdio
-- `make smoke` — boot all three, assert the serial banner
-  "PYROXENE <ARCH> BOOT OK" (see `scripts/smoke.sh`)
+  serial on stdio; `run-uefi-amd64 | run-uefi-arm64` boot
+  through OVMF/AAVMF (vvfat ESP)
+- `make smoke` — five boots (BIOS x86/amd64, Image arm64,
+  both UEFI), assert the full feature list per boot
+- `make prove` — proving harness (`scripts/prove.sh`):
+  static artifact/style proofs, a RAM/CPU boot matrix,
+  shell-driven property tests, exact-fault negative tests
 
 Toolchain: clang/lld 18 (integrated assembler),
-llvm-objcopy, qemu-system-{x86_64,i386,aarch64} 8.2.
+llvm-objcopy, qemu-system-{x86_64,i386,aarch64} 8.2,
+ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
 
 ## Architecture notes & traps
 
@@ -128,3 +134,71 @@ llvm-objcopy, qemu-system-{x86_64,i386,aarch64} 8.2.
 - Makefile trap: an inline comment after a variable value
   embeds trailing whitespace in the value — keep comments on
   their own line.
+- User mode: x86/amd64 run a kernel GDT (user.s; TSS with
+  esp0/rsp0, installed BEFORE trap_init — amd64 gates use
+  selector 0x08 of the new GDT, nothing depends on the boot
+  GDT anymore, which the UEFI path requires). Syscall gate
+  is int 0x30 (int 0x80 would need a 129-entry IDT; ours is
+  64, zeroed in trap_init since gates 48-63 are otherwise
+  never written). The gate's DPL3 is patched into the type
+  word after idt_set. Per-task kernel stacks: the switch
+  path retargets TSS.esp0/rsp0; arm64 keeps SP_EL1 per task
+  naturally and SP_EL0 lives in the frame at offset 264.
+- VMSAv8 rule: a block writable at EL0 is never executable
+  at EL1. arm64 therefore cannot set AP[1] on all RAM (x86
+  sets U/S everywhere, fine there): vm.s routes the first
+  RAM GiB through an L2 table whose single EL0-RWX 2 MiB
+  window sits at mem_base+2MiB = the pmm region start,
+  where every early allocation lands; user_init copies a
+  position-independent task loop there. Kernel .data is
+  thus unreachable from EL0 on arm64.
+- amd64 LAPIC: 0xfee00000 is NOT covered by the RAM
+  identity map — it has its own PDE, PCD|PWT (MMIO must not
+  be WB-cached), kernel-only. SVR spurious vector reuses
+  the 0x2f sink gate. Timer calibrated against a polled
+  one-shot PIT; both PICs remapped then fully masked.
+- arm64 PL011 is really programmed now (IBRD 13/FBRD 1 for
+  115200 at QEMU virt's 24 MHz UARTCLK; real boards differ
+  — read the clock from the DTB when hardware lands).
+  Register split inside console.s: con_puts cursor x10,
+  con_puthex x11-x14, UART scratch x15 — a putc draft that
+  polled FR into w10 silently ate every string's tail while
+  puthex survived; document per-routine registers.
+- SMP: amd64 trampoline is linked standalone at 0x7000 and
+  .incbin'd into smp.s (no PIC games); mailbox 0x6f00 holds
+  CR3/stack/entry; APs woken one at a time (single stack
+  slot), delays ride the tick. arm64 PSCI CPU_ON answers on
+  the HVC conduit (QEMU virt, no EL3); context-id carries
+  the stack and arrives in x0. Secondaries replay the BSP
+  MMU setup BEFORE ldxr/stxr (exclusives are reliable only
+  on cacheable mappings). Bring-up degrades gracefully at
+  -smp 1 (waits time out; line reads x1).
+- UEFI: llvm-objcopy cannot emit PE, so the MZ/PE32+
+  headers are assembler data (uefi.s standalone for amd64;
+  arm64 kernel.bin is dual Image+PE — code0 is the "MZ"
+  add x13,x18,#0x16 trick, 0x3c points at the PE header,
+  sizes come from pe_* symbols in kernel.ld because the
+  assembler cannot do cross-section arithmetic).
+  FileAlignment/SectionAlignment of 8 and one RWX section
+  satisfy both OVMF and AAVMF.
+- GAS trap: on aarch64, .word emits FOUR bytes — every
+  16-bit PE field and GUID half must be .hword. Symptom:
+  AAVMF "Not Found" on a file that exists; llvm-readobj
+  "incorrect PE magic" means shifted offsets.
+- AAVMF publishes the DTB config table only with acpi=off
+  (-M virt,acpi=off on the UEFI arm64 targets). The arm64
+  stub exits boot services and enters the kernel MMU-off
+  (clean the copied image to PoC with dc cvac first) so
+  both boot paths are identical from entry onward. The
+  UEFI map is taken only for its key on arm64; memory
+  discovery stays with the DTB (we never call runtime
+  services). amd64 translates the map into the E820 buffer
+  and mirrors the BIOS stack (rsp 0x7c00) before jumping.
+- smoke/prove stdin feed is prompt-triggered (grep the live
+  log for "pyx>"), not a fixed sleep: firmware adds seconds
+  before con_init and early bytes die in the FIFO clear.
+  Feeder subshells may also compute guest addresses from
+  the guest's own output (prove.sh poke/peek).
+- Known limit: amd64 RAM above the 4 GiB map cap would hand
+  the pmm an unmapped region (largest-region pick); the
+  prove matrix tops out at -m 3G until large-RAM support.
