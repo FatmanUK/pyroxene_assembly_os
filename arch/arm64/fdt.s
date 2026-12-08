@@ -16,7 +16,8 @@
 
 	.section .text
 	.global fdt_early, fdt_report, uart_base, uart_clk
-	.global gicd_base, gicc_base, psci_smc
+	.global gicd_base, gicc_base, gicr_base, gic_v3
+	.global psci_smc
 
 	.set T_BEGIN, 1
 	.set T_END, 2
@@ -102,25 +103,40 @@ fdt_uart:		// pl011 base + clock -> the vars
 	ldp x29, x30, [sp], #16
 	ret
 
-fdt_gic:		// GICv2 reg: GICD base, size, GICC
-	stp x29, x30, [sp, #-16]!	// base, size (u64s)
-	ldr x0, =c_gic
+fdt_gic:	// the DTB decides the GIC version. Both
+		// regs read GICD base, skip its size, then
+		// the second base: GICR (v3) or GICC (v2).
+	stp x29, x30, [sp, #-16]!
+	stp x19, x20, [sp, #-16]!
+	ldr x0, =c_gicv3	// v3 first
+	bl fdt_node
+	cbz x0, 1f
+	mov w20, #1
+	ldr x19, =gicr_base
+	b 2f
+1:
+	ldr x0, =c_gic		// else the v2 node
 	bl fdt_node
 	cbz x0, 9f
+	mov w20, #0
+	ldr x19, =gicc_base
+2:
 	ldr x1, =p_reg
 	bl fdt_prop
 	cbz x0, 9f
-	cmp x1, #24		// need GICD base + GICC base
+	cmp x1, #24		// two bases, a size between
 	b.lo 9f
 	ldr x9, [x0]
 	rev x9, x9
 	ldr x10, =gicd_base
 	str x9, [x10]
-	ldr x9, [x0, #16]	// skip the GICD size
+	ldr x9, [x0, #16]
 	rev x9, x9
-	ldr x10, =gicc_base
-	str x9, [x10]
+	str x9, [x19]
+	ldr x10, =gic_v3	// flag only once the bases
+	str w20, [x10]		// are really stored
 9:
+	ldp x19, x20, [sp], #16
 	ldp x29, x30, [sp], #16
 	ret
 
@@ -351,9 +367,18 @@ fdt_report:		// the smoke proof: what was found
 	ldr x9, =gicd_base
 	ldr x0, [x9]
 	bl con_puthex
+	ldr x9, =gic_v3		// the line names which CPU
+	ldr w9, [x9]		// interface was found
+	cbz w9, 1f
+	ldr x0, =f_gicr
+	bl con_puts
+	ldr x9, =gicr_base
+	b 2f
+1:
 	ldr x0, =f_gicc
 	bl con_puts
 	ldr x9, =gicc_base
+2:
 	ldr x0, [x9]
 	bl con_puthex
 	ldr x0, =f_nl
@@ -374,6 +399,8 @@ p_clkfreq:
 p_phandle:
 	.asciz "phandle"
 c_gic:	.asciz "arm,cortex-a15-gic"
+c_gicv3:
+	.asciz "arm,gic-v3"
 c_psci:
 	.asciz "arm,psci"
 p_method:
@@ -381,6 +408,7 @@ p_method:
 s_smc:	.asciz "smc"
 f_gicd:	.asciz "PYROXENE DTB GIC d="
 f_gicc:	.asciz " c="
+f_gicr:	.asciz " r="
 f_uart:	.asciz "PYROXENE DTB UART base="
 f_clk:	.asciz " clk="
 f_nl:	.asciz "\r\n"
@@ -399,5 +427,8 @@ gicd_base:
 	.quad 0x08000000
 gicc_base:
 	.quad 0x08010000
+gicr_base:
+	.quad 0x080a0000
+gic_v3:	.long 0			// default: the v2 MMIO path
 psci_smc:
 	.long 0			// 0 = hvc conduit

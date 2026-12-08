@@ -1,7 +1,11 @@
-// Pyroxene arm64 interrupts: GICv2 (bases discovered from
-// the DTB into gicd_base/gicc_base — .data, so secondaries
-// read them safely after their MMU replay) and the EL1
-// physical generic timer (PPI 30) at 100 Hz.
+// Pyroxene arm64 interrupts: GICv2 or GICv3, the DTB
+// decides (fdt.s: gic_v3 + bases in .data, so secondaries
+// read them safely after their MMU replay). v2 drives the
+// MMIO CPU interface; v3 wakes this CPU's redistributor
+// (gicr_base + MPIDR*0x20000, SGI frame at +0x10000) and
+// uses the ICC system registers, written as explicit
+// S3_0_* encodings so the assembler needs no GIC feature.
+// EL1 physical generic timer (PPI 30) at 100 Hz.
 // irq_handler is entered from the vector table in trap.s;
 // it preserves every register it touches and rearms the
 // timer. irq_wait: wfi until 5 ticks, print the TICK line.
@@ -10,6 +14,28 @@
 	.global irq_init, irq_handler, irq_wait, irq_resume
 
 irq_init:
+	stp x29, x30, [sp, #-16]!
+	ldr x9, =gic_v3
+	ldr w9, [x9]
+	cbz w9, 1f
+	bl gic3_init
+	b 2f
+1:
+	bl gic2_init
+2:
+	mrs x10, cntfrq_el0	// timer: 100 Hz
+	mov x11, #100
+	udiv x10, x10, x11
+	ldr x9, =tval
+	str x10, [x9]
+	msr cntp_tval_el0, x10
+	mov x10, #1
+	msr cntp_ctl_el0, x10	// enable, IRQ unmasked
+	msr daifclr, #2		// unmask IRQ in PSTATE
+	ldp x29, x30, [sp], #16
+	ret
+
+gic2_init:			// MMIO distributor + CPU IF
 	ldr x9, =gicd_base
 	ldr x9, [x9]
 	mov w10, #1
@@ -22,15 +48,41 @@ irq_init:
 	str w10, [x9, #4]	// GICC_PMR: allow all
 	mov w10, #1
 	str w10, [x9]		// GICC_CTLR: enable
-	mrs x10, cntfrq_el0	// timer: 100 Hz
-	mov x11, #100
-	udiv x10, x10, x11
-	ldr x9, =tval
-	str x10, [x9]
-	msr cntp_tval_el0, x10
+	ret
+
+gic3_init:	// distributor (idempotent), this CPU's
+	ldr x9, =gicd_base	// redistributor, ICC sysregs
+	ldr x9, [x9]
+	mov w10, #0x12		// GICD_CTLR: ARE | EnableGrp1
+	str w10, [x9]		// (single security state)
+	ldr x9, =gicr_base
+	ldr x9, [x9]
+	mrs x10, mpidr_el1	// this CPU's GICR frame
+	and x10, x10, #0xff
+	lsl x10, x10, #17	// 0x20000 per CPU
+	add x9, x9, x10
+	ldr w10, [x9, #0x14]	// GICR_WAKER: clear
+	bic w10, w10, #2	// ProcessorSleep, then wait
+	str w10, [x9, #0x14]	// for ChildrenAsleep
+1:
+	ldr w10, [x9, #0x14]
+	tbnz w10, #2, 1b
+	mov w11, #0x10000	// the SGI frame
+	add x11, x9, x11
+	mov w10, #-1		// SGIs/PPIs default to group
+	str w10, [x11, #0x80]	// 0, which IGRPEN1/IAR1 never
+	mov w10, #(1 << 30)	// sees: GICR_IGROUPR0 makes
+	str w10, [x11, #0x100]	// them group 1, THEN enable
+				// PPI 30 (GICR_ISENABLER0)
+	mrs x10, S3_0_C12_C12_5	// ICC_SRE_EL1: sysreg IF on
+	orr x10, x10, #1
+	msr S3_0_C12_C12_5, x10
+	isb
+	mov x10, #0xff
+	msr S3_0_C4_C6_0, x10	// ICC_PMR_EL1: allow all
 	mov x10, #1
-	msr cntp_ctl_el0, x10	// enable, IRQ unmasked
-	msr daifclr, #2		// unmask IRQ in PSTATE
+	msr S3_0_C12_C12_7, x10	// ICC_IGRPEN1_EL1: enable
+	isb
 	ret
 
 // Full 272-byte frame (34 quads, 16-aligned): x0-x30 at
@@ -87,9 +139,16 @@ irq_resume:			// also ufault's exit: restore
 
 irq_body:			// ack, tick, rearm, switch
 	stp x29, x30, [sp, #-16]!
+	ldr x12, =gic_v3	// w12 survives the tick code
+	ldr w12, [x12]		// (it uses x10/x11 only)
+	cbz w12, 10f
+	mrs x0, S3_0_C12_C12_0	// ICC_IAR1_EL1: ack
+	b 11f
+10:
 	ldr x9, =gicc_base
 	ldr x9, [x9]
 	ldr w0, [x9, #0x0c]	// GICC_IAR: ack
+11:
 	and w1, w0, #0x3ff
 	mov w11, #1023		// spurious: no EOI
 	cmp w1, w11
@@ -108,6 +167,10 @@ irq_body:			// ack, tick, rearm, switch
 	ldr x11, [x10]
 	msr cntp_tval_el0, x11
 8:
+	cbz w12, 12f
+	msr S3_0_C12_C12_1, x0	// ICC_EOIR1_EL1
+	b 9f
+12:
 	str w0, [x9, #0x10]	// GICC_EOIR
 9:
 	ldp x29, x30, [sp], #16

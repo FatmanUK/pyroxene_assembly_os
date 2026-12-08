@@ -114,6 +114,9 @@ Q_A64="qemu-system-x86_64 -display none -serial stdio \
 Q_ARM="qemu-system-aarch64 -M virt -cpu cortex-a57 \
 	-display none -serial stdio \
 	-kernel build/arm64/kernel.bin"
+Q_ARM3="qemu-system-aarch64 -M virt,gic-version=3 \
+	-cpu cortex-a57 -display none -serial stdio \
+	-kernel build/arm64/kernel.bin"
 Q_UA64="qemu-system-x86_64 -display none -serial stdio \
 	-no-reboot -drive \
 	if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
@@ -134,6 +137,10 @@ AMD=("PYROXENE TLB PGE OK" "PYROXENE SHOOT OK")
 A64=("PYROXENE TLB ASID OK" \
 	"PYROXENE DTB UART base=0000000009000000 clk=00000000016e3600" \
 	"PYROXENE DTB GIC d=0000000008000000 c=0000000008010000")
+# gic-version=3: the r= line proves the sysreg path ran
+A643=("PYROXENE TLB ASID OK" \
+	"PYROXENE DTB UART base=0000000009000000 clk=00000000016e3600" \
+	"PYROXENE DTB GIC d=0000000008000000 r=00000000080a0000")
 
 matrix() {
 	local m
@@ -143,6 +150,9 @@ matrix() {
 		run arm64-$m feed_trap $Q_ARM -smp 4 -m $m
 		chk arm64-$m "${BASE[@]}" "${MP4[@]}" "${A64[@]}"
 	done
+	# GICv3: the sysreg CPU-interface path end to end
+	run arm64-gicv3 feed_trap $Q_ARM3 -smp 4
+	chk arm64-gicv3 "${BASE[@]}" "${MP4[@]}" "${A643[@]}"
 	# single CPU: bring-up AND scheduler must degrade
 	run amd64-up feed_trap $Q_A64 -smp 1
 	chk amd64-up "${BASE[@]}" "${MP1[@]}" "${AMD[@]}"
