@@ -32,13 +32,11 @@ hx() { od -A n -t x1 -j "$2" -N "$3" "$1" | tr -d ' \n'; }
 
 static_checks() {
 	local f viol
-	for f in build/x86/boot.bin build/amd64/boot.bin; do
-		[ "$(st $f)" = 512 ] || bad "$f: not 512 bytes"
-		[ "$(hx $f 510 2)" = 55aa ] || bad "$f: no 0xaa55"
-	done
-	for f in build/x86/os.img build/amd64/os.img; do
-		[ "$(st $f)" = 16896 ] || bad "$f: image size"
-	done
+	f=build/amd64/boot.bin
+	[ "$(st $f)" = 512 ] || bad "$f: not 512 bytes"
+	[ "$(hx $f 510 2)" = 55aa ] || bad "$f: no 0xaa55"
+	f=build/amd64/os.img
+	[ "$(st $f)" = 16896 ] || bad "$f: image size"
 	f=build/arm64/kernel.bin
 	[ "$(hx $f 0 2)" = 4d5a ] || bad "$f: no MZ"
 	[ "$(hx $f 56 4)" = 41524d64 ] || bad "$f: no ARM64"
@@ -110,8 +108,6 @@ chk() {			# chk NAME WANT... against its log
 	fi
 }
 
-Q_X86="qemu-system-i386 -display none -serial stdio \
-	-no-reboot -drive format=raw,file=build/x86/os.img"
 Q_A64="qemu-system-x86_64 -display none -serial stdio \
 	-no-reboot -drive format=raw,file=build/amd64/os.img"
 Q_ARM="qemu-system-aarch64 -M virt -cpu cortex-a57 \
@@ -135,8 +131,6 @@ ASID="PYROXENE TLB ASID OK"
 matrix() {
 	local m
 	for m in 512M 3G; do
-		run x86-$m feed_trap $Q_X86 -m $m
-		chk x86-$m "${BASE[@]}" "PYROXENE MP x1 OK" "$PGE"
 		run amd64-$m feed_trap $Q_A64 -smp 4 -m $m
 		chk amd64-$m "${BASE[@]}" "${MP4[@]}" "$PGE"
 		run arm64-$m feed_trap $Q_ARM -smp 4 -m $m
@@ -224,8 +218,6 @@ feed_high() {			# poke/peek above 4 GiB
 
 props() {
 	KPEEK=8000
-	run props-x86 feed_props $Q_X86
-	vprops props-x86 8 build/x86/kernel.bin
 	run props-amd64 feed_props $Q_A64 -smp 4
 	vprops props-amd64 16 build/amd64/kernel.bin
 	KPEEK=40080000
@@ -246,18 +238,15 @@ feed_neg() {
 
 negative() {
 	# an unmapped access must fault into the exact dump:
-	# x86/amd64 #PF is vector 0xe; arm64 is a level-1
+	# amd64 #PF is vector 0xe; arm64 is a level-1
 	# translation fault from EL1 (ESR 0x96000005)
 	NADDR=f0000000
-	run neg-x86 feed_neg $Q_X86
-	chk neg-x86 "PYROXENE TRAP v=0000000e"
 	run neg-amd64 feed_neg $Q_A64 -smp 4
 	chk neg-amd64 "PYROXENE TRAP v=000000000000000e"
 	NADDR=200000000
 	run neg-arm64 feed_neg $Q_ARM -smp 4
 	chk neg-arm64 "esr=0000000096000005"
 	# the deliberate trap values, exact, from the matrix
-	chk x86-512M "TRAP v=00000003"
 	chk amd64-512M "TRAP v=0000000000000003"
 	chk arm64-512M "esr=00000000f2000000"
 }

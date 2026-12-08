@@ -10,7 +10,7 @@ first.
 
 ## 1. Boot media per path
 
-### BIOS x86 / amd64 (`build/<arch>/os.img`)
+### BIOS amd64 (`build/amd64/os.img`)
 
 ```
 dd if=build/amd64/os.img of=/dev/sdX bs=512
@@ -25,7 +25,7 @@ firmware:
   or large disks, and USB-HDD vs USB-FDD emulation changes
   the geometry the BIOS reports. If the kernel area fails
   to load, the LBA extension read is the first fix to try
-  (`arch/x86/boot.s`, `arch/amd64/boot.s`).
+  (`arch/amd64/boot.s`).
 - Some BIOSes refuse to boot an MBR without a partition
   table. If the machine ignores the stick, add a dummy
   partition entry to the boot sector (bytes 446-509 are
@@ -81,7 +81,7 @@ position-independent.
 
 The serial console is the only output and the only input.
 
-- x86/amd64: COM1 at I/O 0x3f8, programmed to 115200 8N1
+- amd64: COM1 at I/O 0x3f8, programmed to 115200 8N1
   by `con_init` (real hardware needs that init; QEMU
   merely tolerates it). A board without legacy COM1 (most
   modern amd64) needs a PCIe/MMIO UART port — not written.
@@ -104,7 +104,7 @@ The serial console is the only output and the only input.
 | GICv2 at 0x08000000/0x08010000 | `arch/arm64/irq.s` | read from DTB; a GICv3 board needs system-register GICC code |
 | PSCI on the HVC conduit | `arch/arm64/smp.s` | DTB `/psci` says HVC or SMC; firmware with EL3 uses SMC |
 | RAM base 0x40000000, kernel at +0x80000 | `arch/kernel.ld`, Makefile | board-specific KBASE |
-| LAPIC at 0xfee00000, PIT present | `arch/{x86,amd64}/irq.s` | standard on PCs; PIT may be absent on very new boards (use another calibration source) |
+| LAPIC at 0xfee00000, PIT present | `arch/amd64/irq.s` | standard on PCs; PIT may be absent on very new boards (use another calibration source) |
 | pc E820 shape, GiB-3 PCI hole RAM-free | `arch/amd64/vm.s` | real holes differ; the map trusts E820, only the hole PDE is hardcoded |
 | INIT/SIPI trampoline at 0x7000, mailbox 0x6f00 | `arch/amd64/{smp,tramp}.s` | standard MP startup; verify low RAM is actually free |
 | `-smp 4` and tick-based AP wait timeouts | `arch/*/smp.s` | counts degrade gracefully, but SMP x<n> lines will differ |
@@ -123,7 +123,7 @@ The serial console is the only output and the only input.
 3. At the prompt, drive the property tests by hand (what
    `prove.sh` feeds): `ticks` twice (monotonic), `poke` /
    `peek` roundtrip in free memory, `peek` of the kernel's
-   first text bytes, `peek f0000000` (x86/amd64) for the
+   first text bytes, `peek f0000000` (amd64) for the
    exact #PF dump, and finally `trap` for the deliberate
    breakpoint dump.
 4. Any missing line: the feature list above names the file

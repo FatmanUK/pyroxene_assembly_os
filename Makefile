@@ -1,9 +1,9 @@
 # Pyroxene bare-metal OS — build control.
 # Unified toolchain: every source is GAS syntax, assembled
 # by clang's integrated assembler for the arch's triple,
-# linked by ld.lld. BIOS arches (x86, amd64) get their
-# boot sector and kernel flattened by llvm-objcopy into a
-# raw disk image; arm64 boots as an ELF on QEMU virt.
+# linked by ld.lld. amd64's BIOS path gets its boot sector
+# and kernel flattened by llvm-objcopy into a raw disk
+# image; arm64 boots as an ELF on QEMU virt.
 
 CLANG	:= clang
 LLD	:= ld.lld
@@ -11,7 +11,6 @@ OBJCOPY	:= llvm-objcopy
 
 QEMU_AMD64	:= qemu-system-x86_64
 QEMU_ARM64	:= qemu-system-aarch64
-QEMU_X86	:= qemu-system-i386
 
 B	:= build
 KSECT	:= 32
@@ -28,16 +27,14 @@ OVMF_CODE	:= /usr/share/OVMF/OVMF_CODE_4M.fd
 OVMF_VARS	:= /usr/share/OVMF/OVMF_VARS_4M.fd
 AAVMF		:= /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
 
-TRIPLE_x86	:= i686-unknown-none-elf
 TRIPLE_amd64	:= x86_64-unknown-none-elf
 TRIPLE_arm64	:= aarch64-unknown-none-elf
 
-KBASE_x86	:= 0x8000
 KBASE_amd64	:= 0x8000
 KBASE_arm64	:= 0x40080000
 
-.PHONY: all amd64 arm64 x86 uefi-amd64 uefi-arm64 \
-	run-amd64 run-arm64 run-x86 \
+.PHONY: all amd64 arm64 uefi-amd64 uefi-arm64 \
+	run-amd64 run-arm64 \
 	run-uefi-amd64 run-uefi-arm64 smoke prove clean
 
 # Keep chained pattern-rule intermediates; the ELFs are
@@ -46,10 +43,9 @@ KBASE_arm64	:= 0x40080000
 	$(B)/%/boot.bin $(B)/%/kernel.bin \
 	$(B)/%/tramp.elf $(B)/%/tramp.bin
 
-all: amd64 arm64 x86 uefi-amd64 uefi-arm64
+all: amd64 arm64 uefi-amd64 uefi-arm64
 
 amd64: $(B)/amd64/os.img
-x86:   $(B)/x86/os.img
 arm64: $(B)/arm64/kernel.bin
 
 uefi-amd64: $(B)/amd64/esp/EFI/BOOT/BOOTX64.EFI \
@@ -122,10 +118,6 @@ $(B)/%/os.img: $(B)/%/boot.bin $(B)/%/kernel.bin
 run-amd64: amd64
 	$(QEMU_AMD64) -drive format=raw,file=$(B)/amd64/os.img \
 		$(AMD64_SMP) $(QFLAGS)
-
-run-x86: x86
-	$(QEMU_X86) -drive format=raw,file=$(B)/x86/os.img \
-		$(QFLAGS)
 
 run-arm64: arm64
 	$(QEMU_ARM64) $(ARM64_MACH) \

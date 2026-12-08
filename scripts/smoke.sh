@@ -13,8 +13,7 @@ fail=0
 
 # Every boot must emit the banner plus each of these, in
 # any order; the TRAP line prints last and ends the poll.
-# WANTS is set per arch below (x86 stays uniprocessor and
-# has no SMP line).
+# WANTS is set per arch below.
 BASE=("PYROXENE MEM" "PYROXENE VM OK" "REUSE OK" \
 	"PYROXENE TICK OK" "PYROXENE USER OK" \
 	"PYROXENE ISOL OK" "PYROXENE SCHED OK" \
@@ -62,11 +61,6 @@ check() {
 MP4=("PYROXENE SMP x4 OK" "PYROXENE MP x4 OK")
 PGE="PYROXENE TLB PGE OK"
 ASID="PYROXENE TLB ASID OK"
-
-WANTS=("${BASE[@]}" "PYROXENE MP x1 OK" "$PGE")
-check x86 "PYROXENE X86 BOOT OK" \
-	qemu-system-i386 -display none -serial stdio \
-	-no-reboot -drive format=raw,file=build/x86/os.img
 
 WANTS=("${BASE[@]}" "${MP4[@]}" "$PGE")
 check amd64 "PYROXENE AMD64 BOOT OK" \

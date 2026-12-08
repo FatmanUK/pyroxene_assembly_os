@@ -1,8 +1,8 @@
 # Pyroxene
 
 A bare-metal operating system written entirely in assembly,
-targeting **amd64**, **arm64** and **x86 (32-bit)** from one
-unified source tree. Developed and regression-tested against
+targeting **amd64** and **arm64** from one unified source
+tree. Developed and regression-tested against
 QEMU; the amd64/arm64 UEFI path is the road to real hardware
 (IP-KVM driven) later.
 
@@ -11,16 +11,15 @@ QEMU; the amd64/arm64 UEFI path is the road to real hardware
 Each architecture boots to the same feature set, proven by
 the smoke test on every run:
 
-- **Boot**: BIOS MBR with mode climb (x86: protected mode;
-  amd64: long mode) or Linux-Image-protocol flat binary
-  (arm64), plus a **UEFI** path (amd64: `BOOTX64.EFI`
+- **Boot**: BIOS MBR with mode climb to long mode (amd64)
+  or Linux-Image-protocol flat binary (arm64), plus a **UEFI** path (amd64: `BOOTX64.EFI`
   loader; arm64: `kernel.bin` is simultaneously a Linux
   Image and a PE/COFF UEFI application).
-- **Memory discovery**: E820 in real mode (x86/amd64, and
+- **Memory discovery**: E820 in real mode (amd64, and
   synthesized from the UEFI memory map on that path); DTB
   walk (arm64).
-- **Virtual memory**: full-RAM identity map — x86 4 MiB PSE
-  pages, amd64 2 MiB pages up to 64 GiB (RAM above 4 GiB
+- **Virtual memory**: full-RAM identity map — amd64 2 MiB
+  pages up to 64 GiB (RAM above 4 GiB
   included; the PCI hole stays unmapped), arm64 1 GiB
   blocks with MMU + caches at EL1.
 - **Memory isolation**: every user task runs in its own
@@ -38,7 +37,7 @@ the smoke test on every run:
   accounting (`REAP OK`) and by a new task respawned onto
   the recycled pages (`RESPAWN OK`).
 - **Physical allocator**: bitmap with alloc/free.
-- **Interrupts & time**: LAPIC timer (x86 and amd64, PICs
+- **Interrupts & time**: LAPIC timer (amd64, PICs
   fully masked), GICv2 + EL1 generic timer (arm64).
 - **Exceptions**: runtime-filled IDTs / VBAR_EL1 table with
   a dump-and-halt trap handler (kernel faults only).
@@ -51,7 +50,7 @@ the smoke test on every run:
   every boot).
 - **SMP**: 4 CPUs — INIT/SIPI trampoline (amd64), PSCI
   CPU_ON (arm64); secondaries take their own timers and
-  schedule. x86 stays uniprocessor by design.
+  schedule.
 - **Shell**: polled serial monitor (`help ticks mem peek
   poke trap`).
 
@@ -59,17 +58,16 @@ the smoke test on every run:
 
 Toolchain: clang/lld 18 (every source is GAS syntax,
 assembled by clang's integrated assembler per target
-triple), llvm-objcopy, qemu-system-{i386,x86_64,aarch64},
+triple), llvm-objcopy, qemu-system-{x86_64,aarch64},
 and OVMF/AAVMF firmware for the UEFI targets.
 
 ```
 make                 # build everything into build/<arch>/
 make run-amd64       # boot in QEMU, serial on stdio
 make run-arm64
-make run-x86
 make run-uefi-amd64  # OVMF pflash + vvfat ESP
 make run-uefi-arm64  # AAVMF, -M virt,acpi=off (DTB table)
-make smoke           # all five boots, asserted line by line
+make smoke           # all four boots, asserted line by line
 make prove           # proving harness: static proofs, boot
                      # matrix, property and negative tests
 ```
@@ -85,7 +83,7 @@ arch/<arch>/     per-arch sources (same file names serve
                  the same role on every arch)
 arch/*.ld        shared linker scripts (boot sector, kernel,
                  AP trampoline, UEFI app)
-scripts/smoke.sh the regression gate: five QEMU boots, each
+scripts/smoke.sh the regression gate: four QEMU boots, each
                  must print the full feature checklist and
                  drive the shell to the trap dump
 scripts/prove.sh the proving harness: artifact/style proofs,
@@ -103,7 +101,7 @@ assumption by file) for when the IP-KVM rig arrives.
 
 ## Conventions
 
-- One syntax everywhere: GAS, AT&T dialect on x86.
+- One syntax everywhere: GAS, AT&T dialect on amd64.
 - Code ≤70 columns, 8-character tabs, functions ≤40 lines.
 - Console API per arch (`con_init/putc/puts/puthex/getc`);
   register conventions are documented at the top of each
@@ -112,4 +110,4 @@ assumption by file) for when the IP-KVM rig arrives.
   `%ebx`/`%rdi`/`x0`; 1 = getticks, 2 = mark(n).
 - Every milestone lands as one GPG-signed commit whose
   message records what was *found*, with the smoke test
-  green across all five boots.
+  green across all four boots.
