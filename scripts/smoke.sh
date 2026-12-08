@@ -62,10 +62,11 @@ check() {
 MP4=("PYROXENE SMP x4 OK" "PYROXENE MP x4 OK")
 # amd64 asserts the reaper's shootdown full ack alongside
 # the PGE line.
-AMD=("PYROXENE TLB PGE OK" "PYROXENE SHOOT OK")
+AMD=("PYROXENE TLB PGE OK" "PYROXENE SHOOT OK" \
+	"PYROXENE CPUS 4")
 # arm64 asserts the DTB discovery with QEMU virt's exact
 # values alongside the ASID line.
-A64=("PYROXENE TLB ASID OK" \
+A64=("PYROXENE TLB ASID OK" "PYROXENE CPUS 4" \
 	"PYROXENE DTB UART base=0000000009000000 clk=00000000016e3600" \
 	"PYROXENE DTB GIC d=0000000008000000 c=0000000008010000")
 

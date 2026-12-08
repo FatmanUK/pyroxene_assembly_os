@@ -30,6 +30,11 @@ _start:
 	int $0x13
 	jc fail
 
+	// Zero the RSDP hand-off slot: only the UEFI loader
+	// fills it; the kernel scans low memory when it is 0.
+	movl $0, 0x5ff0
+	movl $0, 0x5ff4
+
 	// E820 memory map: dword count at 0x4000, 24-byte
 	// entries from 0x4008 — read by the kernel's mem_init.
 	// (Page tables stop at 0x3fff, so 0x4000+ is free.)

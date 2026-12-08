@@ -68,6 +68,7 @@ code:
 
 efi_main:			// rcx handle, rdx SystemTable
 	movq %rcx, %r12
+	movq %rdx, %r14
 	movq 96(%rdx), %r13	// BootServices
 1:
 	leaq mapsz(%rip), %rcx	// GetMemoryMap(&sz, buf,
@@ -88,6 +89,26 @@ efi_main:			// rcx handle, rdx SystemTable
 	testq %rax, %rax
 	jnz 1b			// stale map key: take it again
 	cli
+	movq 104(%r14), %rcx	// config table: the ACPI 2.0
+	movq 112(%r14), %rsi	// RSDP -> the 0x5ff0 slot
+	leaq acpi_guid(%rip), %rdx	// (BIOS zeroes it)
+	movq (%rdx), %r8
+	movq 8(%rdx), %r9
+7:
+	testq %rcx, %rcx
+	jz 9f
+	cmpq (%rsi), %r8
+	jne 8f
+	cmpq 8(%rsi), %r9
+	jne 8f
+	movq 16(%rsi), %rax
+	movq %rax, 0x5ff0
+	jmp 9f
+8:
+	addq $24, %rsi
+	decq %rcx
+	jmp 7b
+9:
 	call e820_fill
 	leaq kernel(%rip), %rsi	// kernel to its link address
 	movl $0x8000, %edi
@@ -147,6 +168,9 @@ e820_fill:			// UEFI map -> E820 at 0x4000.
 	ret
 
 	.balign 8
+acpi_guid:			// EFI_ACPI_20_TABLE_GUID
+	.quad 0x11d3e4f18868e871
+	.quad 0x81883cc7800022bc
 mapsz:	.quad 0
 mapkey:	.quad 0
 descsz:	.quad 0

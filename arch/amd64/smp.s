@@ -1,6 +1,9 @@
 // Pyroxene amd64 SMP bring-up: copy the real-mode
 // trampoline (tramp.s, .incbin'd from its own 0x7000 link)
-// below 1 MiB, then wake each AP with INIT + SIPI + SIPI
+// below 1 MiB, then wake each AP the MADT discovered
+// (acpi.s: cpu_ids/cpu_total; our own id is skipped, 3
+// secondaries at most — the scheduler has 3 idle slots)
+// with INIT + SIPI + SIPI
 // through the LAPIC ICR, one at a time so the single
 // mailbox stack slot (0x6f08) is race-free. Each AP climbs
 // to long mode on the BSP's page tables, takes the kernel
@@ -19,6 +22,9 @@
 
 smp_init:
 	pushq %rbx
+	pushq %rbp
+	pushq %r12
+	pushq %r13
 	leaq tramp(%rip), %rsi	// trampoline to 0x7000
 	movl $0x7000, %edi
 	movl $(tramp_end - tramp), %ecx
@@ -27,14 +33,34 @@ smp_init:
 	movq %rax, MBOX
 	leaq ap_entry(%rip), %rax
 	movq %rax, MBOX + 16
-	movl $1, %ebx		// APIC ids 1-3
+	movl $LAPIC, %edx	// our own APIC id: skip it
+	movl 0x20(%rdx), %r12d
+	shrl $24, %r12d
+	xorl %ebp, %ebp		// cpu_ids index
+	movl $1, %r13d		// CPUs up so far
 1:
-	cmpl $4, %ebx
+	cmpl cpu_total(%rip), %ebp
 	jae 2f
+	cmpl $4, %r13d		// slot cap: 3 secondaries
+	jae 2f
+	leaq cpu_ids(%rip), %rax
+	movzbl (%rax,%rbp), %ebx
+	cmpl %r12d, %ebx
+	je 3f
 	call ap_start
-	incl %ebx
+	incl %r13d
+3:
+	incl %ebp
 	jmp 1b
 2:
+	call smp_report
+	popq %r13
+	popq %r12
+	popq %rbp
+	popq %rbx
+	ret
+
+smp_report:
 	leaq s_smp(%rip), %rsi
 	call con_puts
 	movb cpu_count(%rip), %bl
@@ -42,7 +68,6 @@ smp_init:
 	call con_putc
 	leaq s_ok(%rip), %rsi
 	call con_puts
-	popq %rbx
 	ret
 
 ap_start:			// %ebx: target APIC id
@@ -77,13 +102,13 @@ tick_pause:			// ~2 LAPIC ticks
 	jb 1b
 	ret
 
-ap_wait:			// cpu_count > id, or timeout
-	movl ticks(%rip), %ecx
+ap_wait:		// cpu_count > %r13d (CPUs up so
+	movl ticks(%rip), %ecx	// far), or timeout
 	addl $50, %ecx
 1:
 	pause
 	movl cpu_count(%rip), %eax
-	cmpl %ebx, %eax
+	cmpl %r13d, %eax
 	ja 2f
 	cmpl %ecx, ticks(%rip)
 	jb 1b

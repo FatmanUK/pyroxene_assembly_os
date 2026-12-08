@@ -17,7 +17,7 @@
 	.section .text
 	.global fdt_early, fdt_report, uart_base, uart_clk
 	.global gicd_base, gicc_base, gicr_base, gic_v3
-	.global psci_smc
+	.global psci_smc, cpu_ids, cpu_total
 
 	.set T_BEGIN, 1
 	.set T_END, 2
@@ -48,6 +48,7 @@ fdt_early:
 	bl fdt_uart
 	bl fdt_gic
 	bl fdt_psci
+	bl fdt_cpus
 9:
 	ldp x29, x30, [sp], #16
 	ret
@@ -155,6 +156,88 @@ fdt_psci:		// conduit: "method" = "smc" or "hvc"
 	ldr x10, =psci_smc
 	str w9, [x10]
 9:
+	ldp x29, x30, [sp], #16
+	ret
+
+fdt_cpus:	// every node with device_type "cpu":
+	stp x29, x30, [sp, #-16]!	// reg -> cpu_ids
+	stp x20, x21, [sp, #-16]!
+	stp x22, x23, [sp, #-16]!
+	ldr x20, =fdt_struct
+	ldr x20, [x20]
+	mov x21, #0		// found count
+1:
+	ldr w9, [x20], #4
+	rev w9, w9
+	cmp w9, #T_BEGIN
+	b.eq 2f
+	cmp w9, #T_PROP
+	b.eq 3f
+	cmp w9, #T_STOP
+	b.ne 1b
+	b 8f
+2:
+	ldrb w9, [x20], #1	// skip the node name
+	cbnz w9, 2b
+	add x20, x20, #3
+	and x20, x20, #~3
+	mov x0, x20		// the node's handle
+	bl cpu_node
+	cbz w1, 1b
+	cmp x21, #8		// id array cap
+	b.hs 1b
+	ldr x9, =cpu_ids
+	str x0, [x9, x21, lsl #3]
+	add x21, x21, #1
+	b 1b
+3:
+	ldr w22, [x20], #4	// skip the prop: len,
+	rev w22, w22		// nameoff, value, align
+	add x20, x20, x22
+	add x20, x20, #7
+	and x20, x20, #~3
+	b 1b
+8:
+	cbz x21, 9f		// none found: keep defaults
+	ldr x9, =cpu_total
+	str x21, [x9]
+9:
+	ldp x22, x23, [sp], #16
+	ldp x20, x21, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+cpu_node:	// x0 node -> x0 MPIDR + w1 1, or w1 0
+	stp x29, x30, [sp, #-16]!
+	stp x19, x20, [sp, #-16]!
+	mov x19, x0
+	ldr x1, =p_devtype
+	bl fdt_prop
+	cbz x0, 8f
+	ldr x1, =s_cpu
+	bl fdt_scmp
+	cbz w0, 8f
+	mov x0, x19
+	ldr x1, =p_reg
+	bl fdt_prop
+	cbz x0, 8f
+	cmp x1, #8		// the reg width follows the
+	b.lo 1f			// parent's #address-cells:
+	ldr x0, [x0]		// infer it from the length
+	rev x0, x0
+	b 2f
+1:
+	cmp x1, #4
+	b.lo 8f
+	ldr w0, [x0]
+	rev w0, w0
+2:
+	mov w1, #1
+	b 9f
+8:
+	mov w1, #0
+9:
+	ldp x19, x20, [sp], #16
 	ldp x29, x30, [sp], #16
 	ret
 
@@ -383,6 +466,20 @@ fdt_report:		// the smoke proof: what was found
 	bl con_puthex
 	ldr x0, =f_nl
 	bl con_puts
+	bl fdt_rcpus
+	ldp x29, x30, [sp], #16
+	ret
+
+fdt_rcpus:		// "PYROXENE CPUS <n>"
+	stp x29, x30, [sp, #-16]!
+	ldr x0, =f_cpus
+	bl con_puts
+	ldr x9, =cpu_total
+	ldr x0, [x9]
+	add w0, w0, #'0'
+	bl con_putc
+	ldr x0, =f_nl
+	bl con_puts
 	ldp x29, x30, [sp], #16
 	ret
 
@@ -406,6 +503,10 @@ c_psci:
 p_method:
 	.asciz "method"
 s_smc:	.asciz "smc"
+p_devtype:
+	.asciz "device_type"
+s_cpu:	.asciz "cpu"
+f_cpus:	.asciz "PYROXENE CPUS "
 f_gicd:	.asciz "PYROXENE DTB GIC d="
 f_gicc:	.asciz " c="
 f_gicr:	.asciz " r="
@@ -432,3 +533,9 @@ gicr_base:
 gic_v3:	.long 0			// default: the v2 MMIO path
 psci_smc:
 	.long 0			// 0 = hvc conduit
+	.balign 8
+cpu_ids:
+	.quad 0, 1, 2, 3	// MPIDRs; QEMU defaults so a
+	.quad 0, 0, 0, 0	// failed walk still boots
+cpu_total:
+	.quad 4

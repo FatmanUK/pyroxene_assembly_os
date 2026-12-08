@@ -39,12 +39,11 @@ vm_init:
 	leaq pdpt(%rip), %rax
 	orq $3, %rax		// P | RW (supervisor only)
 	movq %rax, pml4(%rip)
-	movq best_base(%rip), %rdx
-	addq best_len(%rip), %rdx
-	movq $VM_GIBS << 30, %rax	// map cap
-	cmpq %rax, %rdx
-	jbe 1f
-	movq %rax, %rdx
+	movq ram_end(%rip), %rdx	// ALL usable RAM: the
+	movq $VM_GIBS << 30, %rax	// ACPI tables sit in
+	cmpq %rax, %rdx		// reclaim holes between usable
+	jbe 1f			// regions, so the map must
+	movq %rax, %rdx		// reach the highest one's end
 1:
 	addq $0x1fffff, %rdx	// 2 MiB entries needed
 	shrq $21, %rdx

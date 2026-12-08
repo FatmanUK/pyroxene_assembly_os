@@ -127,8 +127,13 @@ Q_UARM="qemu-system-aarch64 -M virt,acpi=off -cpu cortex-a57 \
 	-bios /usr/share/qemu-efi-aarch64/QEMU_EFI.fd \
 	-drive format=raw,file=fat:rw:build/arm64/esp"
 
-MP4=("PYROXENE SMP x4 OK" "PYROXENE MP x4 OK")
-MP1=("PYROXENE SMP x1 OK" "PYROXENE MP x1 OK")
+# each CPU-count array also asserts the discovery line
+MP4=("PYROXENE CPUS 4" "PYROXENE SMP x4 OK" \
+	"PYROXENE MP x4 OK")
+MP2=("PYROXENE CPUS 2" "PYROXENE SMP x2 OK" \
+	"PYROXENE MP x2 OK")
+MP1=("PYROXENE CPUS 1" "PYROXENE SMP x1 OK" \
+	"PYROXENE MP x1 OK")
 # amd64 asserts the reaper's shootdown full ack alongside
 # the PGE line.
 AMD=("PYROXENE TLB PGE OK" "PYROXENE SHOOT OK")
@@ -158,6 +163,11 @@ matrix() {
 	chk amd64-up "${BASE[@]}" "${MP1[@]}" "${AMD[@]}"
 	run arm64-up feed_trap $Q_ARM -smp 1
 	chk arm64-up "${BASE[@]}" "${MP1[@]}" "${A64[@]}"
+	# two CPUs: the discovered list drives the wakes
+	run amd64-smp2 feed_trap $Q_A64 -smp 2
+	chk amd64-smp2 "${BASE[@]}" "${MP2[@]}" "${AMD[@]}"
+	run arm64-smp2 feed_trap $Q_ARM -smp 2
+	chk arm64-smp2 "${BASE[@]}" "${MP2[@]}" "${A64[@]}"
 	# UEFI with non-default RAM
 	run uefi-amd64-3G feed_trap $Q_UA64 -smp 4 -m 3G
 	chk uefi-amd64-3G "${BASE[@]}" "${MP4[@]}" "${AMD[@]}"

@@ -16,6 +16,8 @@ _start:
 	call mem_init
 	call vm_init
 	call vm_test
+	call acpi_init		// CPU list (XSDT is high RAM:
+				// needs the full map)
 	call pmm_init
 	call pmm_test
 	call user_load		// user code page (needs pmm)

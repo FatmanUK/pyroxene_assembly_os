@@ -17,6 +17,7 @@
 mem_init:
 	pushq %rbp
 	movq $0, best_len(%rip)
+	movq $0, ram_end(%rip)
 	movq $MAPE, %rdi
 	movl MAPC, %ebp
 	testl %ebp, %ebp
@@ -51,6 +52,12 @@ mem_print_entry:		// %rdi -> E820 entry
 mem_consider:			// keep largest usable >=1MiB
 	cmpl $1, 16(%rdi)	// type: usable RAM
 	jne 1f
+	movq 0(%rdi), %rax	// highest usable end: the map
+	addq 8(%rdi), %rax	// must reach it (ACPI reclaim
+	cmpq ram_end(%rip), %rax	// holes sit between
+	jbe 2f			// usable regions)
+	movq %rax, ram_end(%rip)
+2:
 	movq 0(%rdi), %rax
 	cmpq $0x100000, %rax
 	jb 1f
@@ -70,9 +77,11 @@ m_type:	.asciz " type="
 m_nl:	.asciz "\r\n"
 
 	.section .data
-	.global best_base, best_len
+	.global best_base, best_len, ram_end
 	.balign 8
 best_base:
 	.quad 0
 best_len:
 	.quad 0
+ram_end:
+	.quad 0			// highest usable region's end

@@ -1,7 +1,9 @@
 // Pyroxene arm64 SMP bring-up: PSCI CPU_ON through the
 // conduit the DTB names (psci_smc: smc #0 or hvc #0; QEMU
-// virt without EL3 says hvc)
-// for MPIDRs 1-3, one at a time; the context-id argument
+// virt without EL3 says hvc) for each MPIDR the DTB's
+// /cpus node listed (fdt.s: cpu_ids/cpu_total; our own is
+// skipped, 3 secondaries at most — the scheduler has 3
+// idle slots), one at a time; the context-id argument
 // carries each secondary's pmm_alloc'd stack top and
 // arrives in its x0. Secondaries enter at EL1, MMU off:
 // they replay the BSP's MMU setup (shared l1 table from
@@ -20,14 +22,26 @@
 smp_init:
 	stp x29, x30, [sp, #-16]!
 	stp x19, x20, [sp, #-16]!
-	mov x19, #1		// target MPIDR 1-3
+	stp x21, x22, [sp, #-16]!
+	mov x19, #0		// cpu_ids index
+	mov x20, #1		// CPUs up so far
+	mrs x21, mpidr_el1	// our own MPIDR: skip it
+	and x21, x21, #0xff
 1:
-	cmp x19, #4
+	ldr x9, =cpu_total
+	ldr x10, [x9]
+	cmp x19, x10
 	b.hs 2f
+	cmp x20, #4		// slot cap: 3 secondaries
+	b.hs 2f
+	ldr x9, =cpu_ids
+	ldr x22, [x9, x19, lsl #3]
+	cmp x22, x21
+	b.eq 5f
 	bl pmm_alloc		// this secondary's stack
 	add x3, x0, #4096	// context id = stack top
 	ldr x0, =PSCI_CPU_ON
-	mov x1, x19
+	mov x1, x22		// target MPIDR
 	ldr x2, =ap_entry
 	ldr x9, =psci_smc	// conduit from the DTB
 	ldr w9, [x9]
@@ -38,9 +52,19 @@ smp_init:
 	hvc #0
 4:
 	bl ap_wait
+	add x20, x20, #1
+5:
 	add x19, x19, #1
 	b 1b
 2:
+	bl smp_report
+	ldp x21, x22, [sp], #16
+	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+smp_report:
+	stp x29, x30, [sp, #-16]!
 	ldr x0, =s_smp
 	bl con_puts
 	ldr x9, =cpu_count
@@ -49,18 +73,17 @@ smp_init:
 	bl con_putc
 	ldr x0, =s_ok
 	bl con_puts
-	ldp x19, x20, [sp], #16
 	ldp x29, x30, [sp], #16
 	ret
 
-ap_wait:			// cpu_count > x19, or timeout
-	ldr x9, =ticks
+ap_wait:			// cpu_count > x20 (CPUs up
+	ldr x9, =ticks		// so far), or timeout
 	ldr x10, [x9]
 	add x10, x10, #50
 	ldr x11, =cpu_count
 1:
 	ldr w12, [x11]
-	cmp x12, x19
+	cmp x12, x20
 	b.hi 2f
 	ldr x12, [x9]
 	cmp x12, x10
