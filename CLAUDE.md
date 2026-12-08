@@ -30,8 +30,10 @@ real hardware (IP-KVM) is available.
 - `make smoke` — five boots (BIOS x86/amd64, Image arm64,
   both UEFI), assert the full feature list per boot
 - `make prove` — proving harness (`scripts/prove.sh`):
-  static artifact/style proofs, a RAM/CPU boot matrix,
-  shell-driven property tests, exact-fault negative tests
+  static artifact/style proofs, a RAM/CPU boot matrix
+  (512M/3G/6G, -smp 1 degradation), shell-driven property
+  tests (incl. a >4 GiB poke/peek roundtrip), exact-fault
+  negative tests — 24 checks
 
 Toolchain: clang/lld 18 (integrated assembler),
 llvm-objcopy, qemu-system-{x86_64,i386,aarch64} 8.2,
@@ -84,23 +86,76 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   stack before any nested bl (4 KiB in .bss).
 - The deliberate `int3`/`brk #0` lives in the shell's
   `trap` command; the smoke test feeds `trap\r` on QEMU
-  stdin (delayed 2 s: bytes sent at startup reach the
-  16550 before con_init, whose FIFO clear wipes them) and
-  asserts the "PYROXENE TRAP" dump. Don't remove it
-  without replacing the smoke assertion.
-- VM: x86 PSE 4 MiB pages, amd64 2 MiB pages capped at
-  4 GiB (tables in runtime-zeroed .bss), arm64 1 GiB L1
-  blocks (GiB 0 = device for PL011/GIC; T0SZ=25, IPS
-  40-bit on cortex-a57; MMU on = caches on). aarch64 ADD
-  immediates are 12-bit: step cursors by 1 GiB via a
-  register. vm_test writes the LAST RAM page.
-- Scheduler: per-task state is one saved SP; the tick
-  handler saves a full frame (x86 pusha, amd64 15 GPRs +
-  iretq frame with null SS — legal at CPL0 in long mode —
-  arm64 272-byte x0-x30+ELR+SPSR frame) and round-robins 3
-  slots. New tasks are seeded stacks shaped exactly like
-  that frame. Exception entry masks IRQs, so the trap dump
-  freezes scheduling.
+  stdin once the prompt shows (bytes sent before con_init
+  die in its FIFO clear) and asserts the "PYROXENE TRAP"
+  dump. Don't remove it without replacing the smoke
+  assertion.
+- VM: x86 PSE 4 MiB pages, amd64 2 MiB pages from a
+  64-entry PD pool (documented 64 GiB cap; the pool is
+  .bss = RAM not image bytes, but _end must stay below the
+  0x80000 EBDA line — 0x4d1e0 today), arm64 1 GiB L1
+  blocks (GiB 0 = device for PL011/GIC; first RAM GiB via
+  an L2 table; T0SZ=25, IPS 40-bit on cortex-a57; MMU on =
+  caches on). amd64 GiB 3 (0xc0000000-0xffffffff) is the
+  pc PCI/MMIO hole: NO RAM blocks there (WB-mapping flash/
+  IOAPIC is a latent bug), only the uncached LAPIC PDE in
+  its pool PD. aarch64 ADD immediates are 12-bit: step
+  cursors by 1 GiB via a register. vm_test writes the LAST
+  RAM page (above 4 GiB at -m 6G).
+- Memory isolation (per-task address spaces): kernel maps
+  are supervisor/EL1-only; vm_task builds per-task copies
+  whose only user-visible leaves are that task's pages
+  (shared RO+exec code page, private RW stack). U/S (and
+  AP[1]) is effectively ANDed across levels, so user bits
+  go only on the task's own path; a copied kernel level
+  stays protected for free. Ownership test for
+  copy-on-walk: kernel tables live in .bss below pstart,
+  task tables are pmm pages at or above it — no
+  bookkeeping. arm64 EL0 code pages are EL0-RO+exec (AP
+  0b11), dodging the EL0-writable=>EL1-PXN rule entirely.
+- User-fault containment: trap entry checks origin (saved
+  CS RPL / el0_sync EC != 0x15). A user fault prints ISOL
+  OK once and rewrites the frame to resume a ring-0/EL1h
+  park stub (IF/IRQs on so the slot keeps rotating). x86
+  same-CPL iret leaves the user ss:esp residue on the
+  kstack — harmless. A deliberate probe task (slot 3,
+  seeded with &ticks in a preserved register) proves this
+  every boot; smoke/prove assert PYROXENE ISOL OK.
+- Scheduler (SMP): per-task state is one saved SP; the
+  tick handler saves a full frame (x86 pusha, amd64 15
+  GPRs + iretq frame, arm64 272-byte x0-x30+ELR+SPSR+
+  SP_EL0 frame) and every CPU runs sched_pick over ONE
+  global table: 7 slots (main, 3 user tasks, 3 AP idles),
+  FREE/READY/RUNNING states, one spinlock. New tasks are
+  seeded stacks shaped exactly like that frame. Exception
+  entry masks IRQs on that CPU only; the trap dump halts
+  one CPU.
+- SMP scheduling traps: (1) the old slot must stay LOCKED
+  until the picking CPU is off its stack — mark it READY
+  early and another CPU resumes the frame and pushes into
+  memory the first CPU still executes on; amd64/x86 unlock
+  in the stub after the rsp switch, the arm64 pick is
+  stack-free and unlocks after mov sp. (2) arm64 64-bit
+  exclusives (ldxr/stxr Xt) alignment-fault on 4-aligned
+  quads — .balign 8 anything exclusives touch. (3) ltr
+  marks a TSS descriptor busy: 4 CPUs need 4 descriptors
+  + 4 TSSes; retarget the RUNNING CPU's RSP0. (4) only
+  the BSP increments ticks. (5) a print lock may be taken
+  ONLY with IRQs off (a preempted holder deadlocks
+  IF-off spinners); con_lock/con_unlock per console.s.
+  (6) con_puts clobbers %rbx per contract — digits for
+  con_putc must wait in a preserved register. (7) GICC
+  and the GICD_ISENABLER0 PPI bits are banked per CPU:
+  secondaries just rerun trap_init+irq_init.
+- amd64 syscall/sysret: STAR 0x10:0x08 (sysret CS/SS =
+  base+16|3 / base+8|3 → 0x23/0x1b — the M9 GDT order was
+  for this), LSTAR entry, SFMASK clears IF/DF so the
+  swapgs-to-kernel-rsp window is interrupt-free. syscall
+  keeps the user stack: KERNEL_GS_BASE points at a percpu
+  slot (rsp0 updated by sched_pick next to TSS.RSP0);
+  sysret needs no frame — pop r11/rcx then pop rsp itself,
+  swapgs, sysretq. The demo loop does getticks via
+  syscall and mark via int 0x30: USER OK proves both.
 - Shell: polled RX; `peek`/`poke` take hex; `trap` ends
   the session by design.
 - llvm-objcopy -O binary does not materialise trailing
@@ -122,10 +177,13 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
 - pmm is a watermark (bump) allocator; arm64 skips the
   first 2 MiB of RAM (DTB at base, kernel at +0x80000).
   No free() — replace when something returns pages.
-- IRQs: PIC remapped to 0x20-0x2f, PIT ch0 100 Hz; all 16
-  gates point at a spurious sink (masked PICs still emit
-  spurious IRQ7) before IRQ0 gets the tick handler; gates
-  are set via idt_set in trap.s (IDT is 48 entries).
+- IRQs: both x86 and amd64 tick from the LAPIC timer at
+  100 Hz (PIT used only as the calibration one-shot; PICs
+  remapped then FULLY masked; EOI = LAPIC+0xb0). x86 uses
+  absolute MMIO addressing (movl $v, LAPIC+reg) — its
+  4 MiB LAPIC page is PDE 1019 (base 0xfec00000, PCD|PWT).
+  All 16 IRQ gates point at a spurious sink first; gates
+  are set via idt_set in trap.s.
   arm64: GICv2 at 0x08000000/0x08010000 (QEMU virt
   default), EL1 physical timer is PPI 30, rearmed by
   writing cntp_tval_el0 each tick; never EOI INTID 1023.
@@ -134,24 +192,23 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
 - Makefile trap: an inline comment after a variable value
   embeds trailing whitespace in the value — keep comments on
   their own line.
-- User mode: x86/amd64 run a kernel GDT (user.s; TSS with
-  esp0/rsp0, installed BEFORE trap_init — amd64 gates use
-  selector 0x08 of the new GDT, nothing depends on the boot
-  GDT anymore, which the UEFI path requires). Syscall gate
-  is int 0x30 (int 0x80 would need a 129-entry IDT; ours is
-  64, zeroed in trap_init since gates 48-63 are otherwise
-  never written). The gate's DPL3 is patched into the type
-  word after idt_set. Per-task kernel stacks: the switch
-  path retargets TSS.esp0/rsp0; arm64 keeps SP_EL1 per task
-  naturally and SP_EL0 lives in the frame at offset 264.
+- User mode: x86/amd64 run a kernel GDT (user.s; per-CPU
+  TSSes with esp0/rsp0, installed BEFORE trap_init — amd64
+  gates use selector 0x08 of the new GDT, nothing depends
+  on the boot GDT anymore, which the UEFI path requires).
+  Syscall gate is int 0x30 (int 0x80 would need a
+  129-entry IDT; ours is 64, zeroed in trap_init since
+  gates 48-63 are otherwise never written). The gate's
+  DPL3 is patched into the type word after idt_set.
+  Per-task kernel stacks: the switch path retargets
+  TSS.esp0/rsp0 (+ percpu rsp0 for syscall on amd64);
+  arm64 keeps SP_EL1 per task naturally and SP_EL0 lives
+  in the frame at offset 264.
 - VMSAv8 rule: a block writable at EL0 is never executable
-  at EL1. arm64 therefore cannot set AP[1] on all RAM (x86
-  sets U/S everywhere, fine there): vm.s routes the first
-  RAM GiB through an L2 table whose single EL0-RWX 2 MiB
-  window sits at mem_base+2MiB = the pmm region start,
-  where every early allocation lands; user_init copies a
-  position-independent task loop there. Kernel .data is
-  thus unreachable from EL0 on arm64.
+  at EL1 (M9's shared EL0-RWX window and x86's
+  U/S-everywhere died in M15 — see the isolation bullet;
+  user code pages are now EL0-RO+exec in per-task L3s).
+  Kernel memory is unreachable from EL0 on all arches.
 - amd64 LAPIC: 0xfee00000 is NOT covered by the RAM
   identity map — it has its own PDE, PCD|PWT (MMIO must not
   be WB-cached), kernel-only. SVR spurious vector reuses
@@ -198,7 +255,12 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   log for "pyx>"), not a fixed sleep: firmware adds seconds
   before con_init and early bytes die in the FIFO clear.
   Feeder subshells may also compute guest addresses from
-  the guest's own output (prove.sh poke/peek).
-- Known limit: amd64 RAM above the 4 GiB map cap would hand
-  the pmm an unmapped region (largest-region pick); the
-  prove matrix tops out at -m 3G until large-RAM support.
+  the guest's own output (prove.sh poke/peek). Bash trap:
+  a C-style // comment in a shell function is a silent
+  landmine — use #.
+- UEFI memory maps are heavily fragmented (120+ OVMF
+  descriptors at 6 GiB): a raw-copy E820 translation with
+  an entry cap silently drops the HIGH descriptors (sorted
+  last) and >4 GiB RAM vanishes. e820_fill merges adjacent
+  same-type regions (16 entries) and caps at 256 (buffer
+  0x4008-0x5808, below the 0x6f00 SMP mailbox).

@@ -6,10 +6,10 @@ Goal: a bare-metal assembly OS booting on amd64, arm64 and
 x86, developed against QEMU, later real hardware via IP-KVM.
 
 Next milestone to be decided (candidate pool: IP-KVM /
-real-hardware docs when the hardware arrives, SMP-aware
-scheduler, real memory isolation (per-task address spaces),
-amd64 syscall/sysret fast path, RAM above the amd64 4 GiB
-map cap, x86 LAPIC).
+real-hardware docs when the hardware arrives, ASIDs/PCID
+instead of full TLB flushes per switch, per-task address-
+space teardown + table free, x86 PAE if 32-bit big RAM
+ever matters, grow `make prove` with every feature).
 
 ## 2. State of Play
 
@@ -37,6 +37,28 @@ Scaffold landed and smoke-tested (2026-12-07):
 - Decisions: BIOS legacy boot for now (UEFI is future work
   for real hardware); fixed 32-sector kernel area read by
   the MBR; boot sectors self-pad with `.org 510`.
+- Milestones 15-18 (2026-12-08): memory isolation —
+  per-task page tables built copy-on-walk (owner test:
+  kernel tables sit below pstart, task tables are pmm
+  pages above it), supervisor/EL1-only kernel maps, a
+  shared EL0-RO+exec code page + private stacks, and
+  user-fault containment (ring-3/EL0 faults park the task
+  on a kernel idle stub; a deliberate probe task proves
+  PYROXENE ISOL OK every boot); SMP scheduler — all CPUs
+  round-robin one spinlocked 7-slot FREE/READY/RUNNING
+  table, per-CPU TSSes (ltr busy-marks a descriptor),
+  secondaries rerun trap_init/irq_init (GIC PPI enables
+  and GICC are banked), tasks migrate and PYROXENE MP x4
+  OK asserts user code ran on every CPU (x1 at -smp 1 and
+  on UP x86); amd64 syscall/sysret fast path (STAR
+  0x10:0x08, SFMASK IF|DF, swapgs to a percpu kernel rsp;
+  the demo loop exercises syscall AND int 0x30) and the
+  x86 LAPIC timer (PICs fully masked); RAM above 4 GiB on
+  amd64 (64-PD .bss pool, GiB-3 PCI hole skipped, pmm
+  uncapped, UEFI E820 translation merges the fragmented
+  map — a raw copy dropped the high descriptors at its
+  entry cap). prove grew to 24 checks (6 GiB matrix,
+  5 GiB poke/peek roundtrip).
 - Milestones 9-14 (2026-12-08): user mode (ring-3/EL0 demo
   tasks, int 0x30 / svc #0 syscalls — nr+arg, getticks and
   mark; kernel GDT+TSS on x86/amd64 installed before
@@ -131,15 +153,29 @@ Scaffold landed and smoke-tested (2026-12-07):
 - Guest-driven property/negative tests:
   `scripts/prove.sh` (feeder computes addresses from the
   guest's own boot log).
+- Copy-on-walk per-task page tables (vm_task/vm_umap +
+  the pstart ownership test): `arch/<arch>/vm.s`.
+- User-fault containment (frame rewrite to a park stub):
+  `ufault` in `arch/<arch>/user.s` + trap.s origin check.
+- SMP slot scheduler with correct lock lifetime:
+  `sched_pick` in `arch/<arch>/sched.s` (arm64 version is
+  stack-free and switches SP itself).
+- syscall/sysret entry without a stack switch:
+  `syscall_entry`/`sys_fast_init` in `arch/amd64/user.s`.
+- UEFI->E820 translation with region merging:
+  `e820_fill` in `arch/amd64/uefi.s`.
 
 ## 5. Tested & Passing Status Confirmation
 
-`make smoke` on 2026-12-08 (milestone 14): PASS x86, amd64,
+`make smoke` on 2026-12-08 (milestone 18): PASS x86, amd64,
 arm64, uefi-amd64, uefi-arm64 — each asserts banner, MEM
-map, VM OK, REUSE OK, TICK OK, USER OK (syscall-driven
-counters from ring 3 / EL0), SCHED OK, SMP x4 OK (amd64/
-arm64), the `pyx>` prompt, and the TRAP dump driven over
-stdin. `make prove` on the same date: 20/20 (static proofs,
-512M/3G matrix, -smp 1 degradation, UEFI at 3G, ticks
-monotonicity, poke/peek roundtrip, kernel text readback,
-exact #PF / translation-fault / breakpoint dumps).
+map, VM OK, REUSE OK, TICK OK (LAPIC on x86 and amd64),
+USER OK (both syscall paths on amd64), ISOL OK (contained
+user fault from the probe task), SCHED OK, SMP x4 OK and
+MP x4 OK (amd64/arm64; MP x1 on x86), the `pyx>` prompt,
+and the TRAP dump driven over stdin. `make prove` on the
+same date: 24/24 (static proofs, 512M/3G/6G matrix, -smp 1
+degradation to SMP/MP x1, UEFI at 3G and 6G, ticks
+monotonicity, poke/peek roundtrips low and at 5 GiB,
+kernel text readback, exact #PF / translation-fault /
+breakpoint dumps).

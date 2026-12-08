@@ -20,19 +20,30 @@ the smoke test on every run:
   synthesized from the UEFI memory map on that path); DTB
   walk (arm64).
 - **Virtual memory**: full-RAM identity map — x86 4 MiB PSE
-  pages, amd64 2 MiB pages (4 GiB cap), arm64 1 GiB blocks
-  with MMU + caches at EL1.
+  pages, amd64 2 MiB pages up to 64 GiB (RAM above 4 GiB
+  included; the PCI hole stays unmapped), arm64 1 GiB
+  blocks with MMU + caches at EL1.
+- **Memory isolation**: every user task runs in its own
+  address space — supervisor/EL1-only kernel map plus only
+  that task's pages (shared read-only code, private
+  stack). A user fault is contained: the task is parked,
+  the kernel and the other tasks keep running, proven by a
+  deliberate probe task on every boot (`ISOL OK`).
 - **Physical allocator**: bitmap with alloc/free.
-- **Interrupts & time**: LAPIC timer (amd64), PIC+PIT 100 Hz
-  (x86), GICv2 + EL1 generic timer (arm64).
+- **Interrupts & time**: LAPIC timer (x86 and amd64, PICs
+  fully masked), GICv2 + EL1 generic timer (arm64).
 - **Exceptions**: runtime-filled IDTs / VBAR_EL1 table with
-  a dump-and-halt trap handler.
-- **Scheduler**: preemptive round robin on the timer tick.
+  a dump-and-halt trap handler (kernel faults only).
+- **Scheduler**: preemptive round robin on every CPU — one
+  spinlocked slot table, tasks migrate across CPUs
+  (`MP x4 OK` proves user code ran on all of them).
 - **User mode**: the demo tasks run at ring 3 / EL0 and can
-  only advance via syscalls (`int $0x30` / `svc #0`).
+  only advance via syscalls — `int $0x30` / `svc #0`, plus
+  the amd64 `syscall`/`sysret` fast path (both exercised
+  every boot).
 - **SMP**: 4 CPUs — INIT/SIPI trampoline (amd64), PSCI
-  CPU_ON (arm64); secondaries check in and park. x86 stays
-  uniprocessor by design.
+  CPU_ON (arm64); secondaries take their own timers and
+  schedule. x86 stays uniprocessor by design.
 - **Shell**: polled serial monitor (`help ticks mem peek
   poke trap`).
 
