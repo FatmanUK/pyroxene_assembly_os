@@ -5,11 +5,14 @@
 Goal: a bare-metal assembly OS booting on amd64, arm64 and
 x86, developed against QEMU, later real hardware via IP-KVM.
 
-Next milestone to be decided (candidate pool: IP-KVM /
-real-hardware docs when the hardware arrives, ASIDs/PCID
-instead of full TLB flushes per switch, per-task address-
-space teardown + table free, x86 PAE if 32-bit big RAM
-ever matters, grow `make prove` with every feature).
+Next milestone to be decided (candidate pool: amd64 PCID
+when real hardware arrives — QEMU TCG has no PCID/INVPCID;
+a real TLB shootdown IPI to replace the reaper's 2-tick
+wait; a voluntary exit syscall sharing the sched_exit
+path; the PL011 DTB clock read, REQUIRED before real
+arm64 hardware — see docs/HARDWARE.md; x86 PAE if 32-bit
+big RAM ever matters; grow `make prove` with every
+feature).
 
 ## 2. State of Play
 
@@ -37,6 +40,27 @@ Scaffold landed and smoke-tested (2026-12-07):
 - Decisions: BIOS legacy boot for now (UEFI is future work
   for real hardware); fixed 32-sector kernel area read by
   the MBR; boot sectors self-pad with `.org 510`.
+- Milestones 19-21 (2026-12-08): TLB tags — arm64 ASIDs
+  (ASID = slot in TTBR0, nG on user leaves and task-table
+  fills, no flush on switch) and x86/amd64 CR4.PGE (QEMU
+  TCG has no PCID/INVPCID, probed; PCID pooled for real
+  hardware). The consistency rule that shaped it: a
+  global entry over any user-mappable VA shadows the
+  per-task translation across the switch, so globals
+  exist only below pstart (kernel-image block + MMIO),
+  with pstart rounded up to the arch block size. Task
+  teardown — ufault now ends the task: sched_exit marks
+  the slot ZOMBIE without saving its sp and resumes the
+  picked frame via the irq stub's exported tail; the
+  reaper (BSP main) flushes the dead translations (tlbi
+  aside1is / 2-tick CR3-reload wait), vm_free walks the
+  tree freeing only task-owned pages, and accounting
+  (pmm_used vs the pre-task-C baseline) proves total
+  reclaim: PYROXENE REAP OK. A respawn into the freed
+  slot recycles pages and ASID: PYROXENE RESPAWN OK.
+  Real-hardware bring-up checklist: docs/HARDWARE.md
+  (boot media, serial, every QEMU-only assumption by
+  file; PL011 DTB clock read flagged REQUIRED).
 - Milestones 15-18 (2026-12-08): memory isolation —
   per-task page tables built copy-on-walk (owner test:
   kernel tables sit below pstart, task tables are pmm
@@ -164,18 +188,33 @@ Scaffold landed and smoke-tested (2026-12-07):
   `syscall_entry`/`sys_fast_init` in `arch/amd64/user.s`.
 - UEFI->E820 translation with region merging:
   `e820_fill` in `arch/amd64/uefi.s`.
+- ASID-tagged TTBR switch (no flush): `sched_pick` +
+  mktask's `orr root, slot<<48` in `arch/arm64/sched.s`;
+  the global/non-global split: `vm_fill`/`vm_map_l2` in
+  `arch/<arch>/vm.s`.
+- Dying-task exit with correct lock lifetime:
+  `sched_exit` -> `pick_scan` in `arch/<arch>/sched.s`,
+  jumping into the exported `irq_resume` tail.
+- Table-tree free walk (ownership test, leaves kept):
+  `vm_free`/`vm_freet` in `arch/<arch>/vm.s`.
+- Reap-by-accounting + respawn: `reap_check`/`reap`/
+  `respawn` in `arch/<arch>/sched.s` with `pmm_used`.
 
 ## 5. Tested & Passing Status Confirmation
 
-`make smoke` on 2026-12-08 (milestone 18): PASS x86, amd64,
+`make smoke` on 2026-12-08 (milestone 21): PASS x86, amd64,
 arm64, uefi-amd64, uefi-arm64 — each asserts banner, MEM
-map, VM OK, REUSE OK, TICK OK (LAPIC on x86 and amd64),
-USER OK (both syscall paths on amd64), ISOL OK (contained
-user fault from the probe task), SCHED OK, SMP x4 OK and
-MP x4 OK (amd64/arm64; MP x1 on x86), the `pyx>` prompt,
-and the TRAP dump driven over stdin. `make prove` on the
-same date: 24/24 (static proofs, 512M/3G/6G matrix, -smp 1
-degradation to SMP/MP x1, UEFI at 3G and 6G, ticks
-monotonicity, poke/peek roundtrips low and at 5 GiB,
+map, TLB PGE/ASID OK (tagged-TLB config proven by
+readback), VM OK, REUSE OK, TICK OK (LAPIC on x86 and
+amd64), USER OK (both syscall paths on amd64), ISOL OK
+(contained user fault from the probe task), SCHED OK,
+SMP x4 OK and MP x4 OK (amd64/arm64; MP x1 on x86),
+REAP OK (the dead probe's pages all back, by pmm_used
+accounting), RESPAWN OK (a new task on the recycled pages
+and ASID marks), the `pyx>` prompt, and the TRAP dump
+driven over stdin. `make prove` on the same date: 24/24
+(static proofs, 512M/3G/6G matrix with the per-arch TLB
+line, -smp 1 degradation to SMP/MP x1, UEFI at 3G and 6G,
+ticks monotonicity, poke/peek roundtrips low and at 5 GiB,
 kernel text readback, exact #PF / translation-fault /
 breakpoint dumps).

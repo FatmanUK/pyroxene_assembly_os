@@ -26,9 +26,17 @@ the smoke test on every run:
 - **Memory isolation**: every user task runs in its own
   address space — supervisor/EL1-only kernel map plus only
   that task's pages (shared read-only code, private
-  stack). A user fault is contained: the task is parked,
-  the kernel and the other tasks keep running, proven by a
+  stack). A user fault is contained: the task dies, the
+  kernel and the other tasks keep running, proven by a
   deliberate probe task on every boot (`ISOL OK`).
+- **Tagged TLBs**: no flush on task switch — arm64 ASIDs
+  (one per slot), x86/amd64 global kernel pages
+  (`CR4.PGE`), configuration proven by readback on every
+  boot (`TLB ASID/PGE OK`).
+- **Task teardown**: a dead task is reaped — its page
+  tables, stacks and ASID all return, proven by allocator
+  accounting (`REAP OK`) and by a new task respawned onto
+  the recycled pages (`RESPAWN OK`).
 - **Physical allocator**: bitmap with alloc/free.
 - **Interrupts & time**: LAPIC timer (x86 and amd64, PICs
   fully masked), GICv2 + EL1 generic timer (arm64).

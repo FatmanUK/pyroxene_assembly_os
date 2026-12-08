@@ -113,23 +113,60 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   task tables are pmm pages at or above it — no
   bookkeeping. arm64 EL0 code pages are EL0-RO+exec (AP
   0b11), dodging the EL0-writable=>EL1-PXN rule entirely.
-- User-fault containment: trap entry checks origin (saved
-  CS RPL / el0_sync EC != 0x15). A user fault prints ISOL
-  OK once and rewrites the frame to resume a ring-0/EL1h
-  park stub (IF/IRQs on so the slot keeps rotating). x86
-  same-CPL iret leaves the user ss:esp residue on the
-  kstack — harmless. A deliberate probe task (slot 3,
-  seeded with &ticks in a preserved register) proves this
-  every boot; smoke/prove assert PYROXENE ISOL OK.
+- TLB tags (M19): arm64 ASID = slot index in TTBR0 (TCR
+  A1=0, 8-bit), nG on user leaves AND task-table fills; no
+  flush on switch. x86/amd64 use CR4.PGE instead — QEMU
+  8.2 TCG supports neither PCID nor INVPCID (probed with
+  -cpu qemu64,enforce,+pcid; PCID is pooled hardware-only
+  work). THE RULE: a global entry over any VA a task may
+  map user-visible outlives the switch and shadows the
+  per-task translation (stale-supervisor #PF / arm64
+  dual-match TLB conflict). So globals exist only below
+  pstart (kernel-image block, LAPIC/device mappings), and
+  pstart is rounded UP to the arch block size (2 MiB
+  amd64, 4 MiB x86) so no user page can share a global
+  block. Toggling CR4.PGE flushes the WHOLE TLB, globals
+  included — the big-hammer flush if ever needed. The AP
+  trampoline must replay CR4.PGE.
+- User-fault containment + teardown (M15, reshaped M20):
+  trap entry checks origin (saved CS RPL / el0_sync EC !=
+  0x15) -> ufault: print ISOL OK once, then the task DIES
+  via sched_exit (sched_pick minus the sp save; old slot
+  -> ZOMBIE) and the CPU jumps into the irq stub's
+  exported resume tail (irq_resume) to run the picked
+  frame. Same lock lifetime as the tick path: slock held
+  until off the dying stack. NEVER free the kstack you
+  are executing on — the reaper does it later. A probe
+  task (slot 3, seeded with &ticks) proves this every
+  boot: smoke/prove assert ISOL OK, REAP OK, RESPAWN OK.
+- Reaper (kernel main, after mp_check): waits for the
+  ZOMBIE, flushes the dead translations (arm64 tlbi
+  aside1is for the slot's ASID; x86/amd64 wait 2 ticks so
+  every CPU's CR3 reload drops the non-global entries —
+  an IPI shootdown is the real fix, pooled), vm_free walks
+  the table tree freeing only task-owned pages (pstart
+  test; leaves never freed, the shared code page
+  survives), stacks go back by hand (task_ustk/kstack
+  arrays), slot -> FREE under slock (IRQs off, same rule
+  as con_lock). Proof is accounting: pmm_used (pmm is
+  single-caller: the one BSP main thread — init, reap,
+  respawn; counter unlocked by that contract) must return
+  to the pre-task-C baseline. The respawn into the freed
+  slot (mark(2) -> cnt_c) recycles the pages AND the
+  ASID/tag — the functional proof of the M19 flush
+  semantics.
 - Scheduler (SMP): per-task state is one saved SP; the
   tick handler saves a full frame (x86 pusha, amd64 15
   GPRs + iretq frame, arm64 272-byte x0-x30+ELR+SPSR+
   SP_EL0 frame) and every CPU runs sched_pick over ONE
   global table: 7 slots (main, 3 user tasks, 3 AP idles),
-  FREE/READY/RUNNING states, one spinlock. New tasks are
-  seeded stacks shaped exactly like that frame. Exception
-  entry masks IRQs on that CPU only; the trap dump halts
-  one CPU.
+  FREE/READY/RUNNING/ZOMBIE states, one spinlock. New
+  tasks are seeded stacks shaped exactly like that frame.
+  Exception entry masks IRQs on that CPU only; the trap
+  dump halts one CPU. A ZOMBIE is neither picked (the
+  scan wants READY) nor saved (sched_exit skips the
+  save); the exit scan terminates because main/A/B never
+  die, so >= 1 slot is READY with any CPU count.
 - SMP scheduling traps: (1) the old slot must stay LOCKED
   until the picking CPU is off its stack — mark it READY
   early and another CPU resumes the frame and pushes into
@@ -174,9 +211,13 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   prints the map and picks the largest usable region
   >=1 MiB (x86 skips entries with high dwords set — PAE
   out of scope).
-- pmm is a watermark (bump) allocator; arm64 skips the
-  first 2 MiB of RAM (DTB at base, kernel at +0x80000).
-  No free() — replace when something returns pages.
+- pmm is a bitmap allocator (alloc/free, bitmap at region
+  start); arm64 skips the first 2 MiB of RAM (DTB at
+  base, kernel at +0x80000); x86/amd64 round pstart up to
+  the paging block size for the TLB global policy. It is
+  single-caller by contract (only the BSP main thread:
+  init, reap, respawn) — pmm_used is unlocked for the
+  same reason and is the reap proof.
 - IRQs: both x86 and amd64 tick from the LAPIC timer at
   100 Hz (PIT used only as the calibration one-shot; PICs
   remapped then FULLY masked; EOI = LAPIC+0xb0). x86 uses
