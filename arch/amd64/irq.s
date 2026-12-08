@@ -4,7 +4,10 @@
 // lands on a sink gate at 0x20-0x2f) and fully masked —
 // TICK OK can only come from the LAPIC. The LAPIC SVR
 // spurious vector is 0x2f, reusing the existing sink gate
-// so the IDT stays at 64 entries. irq_wait: sti, sleep
+// so the IDT stays at 64 entries. Vector 0x21 is the TLB
+// shootdown IPI (tlb_shoot in sched.s sends it): reload
+// CR3, EOI, count in — targets take it whenever IRQs are
+// on, so the sender bounds its wait. irq_wait: sti, sleep
 // until 5 ticks, print the TICK line.
 
 	.code64
@@ -101,6 +104,9 @@ irq_init:
 	movl $32, %ecx		// gate 32: LAPIC tick
 	leaq irq0_stub(%rip), %rax
 	call idt_set
+	movl $0x21, %ecx	// gate 0x21: TLB shootdown
+	leaq shoot_stub(%rip), %rax
+	call idt_set
 	call lapic_init
 	ret
 
@@ -154,6 +160,16 @@ irq_resume:			// also ufault's exit: restore
 	iretq
 
 irq_spur:
+	iretq
+
+shoot_stub:			// TLB shootdown: a CR3 reload
+	pushq %rax		// drops this CPU's non-global
+	movq %cr3, %rax		// entries
+	movq %rax, %cr3
+	movl $LAPIC, %eax
+	movl $0, 0xb0(%rax)	// LAPIC EOI
+	lock incl shoot_ack(%rip)
+	popq %rax
 	iretq
 
 irq_wait:			// sleep until 5 ticks passed

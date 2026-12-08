@@ -59,14 +59,16 @@ check() {
 }
 
 MP4=("PYROXENE SMP x4 OK" "PYROXENE MP x4 OK")
-PGE="PYROXENE TLB PGE OK"
+# amd64 asserts the reaper's shootdown full ack alongside
+# the PGE line.
+AMD=("PYROXENE TLB PGE OK" "PYROXENE SHOOT OK")
 # arm64 asserts the DTB discovery with QEMU virt's exact
 # values alongside the ASID line.
 A64=("PYROXENE TLB ASID OK" \
 	"PYROXENE DTB UART base=0000000009000000 clk=00000000016e3600" \
 	"PYROXENE DTB GIC d=0000000008000000 c=0000000008010000")
 
-WANTS=("${BASE[@]}" "${MP4[@]}" "$PGE")
+WANTS=("${BASE[@]}" "${MP4[@]}" "${AMD[@]}")
 check amd64 "PYROXENE AMD64 BOOT OK" \
 	qemu-system-x86_64 -smp 4 -display none -serial stdio \
 	-no-reboot -drive format=raw,file=build/amd64/os.img
@@ -77,7 +79,7 @@ check arm64 "PYROXENE ARM64 BOOT OK" \
 	-display none -serial stdio \
 	-kernel build/arm64/kernel.bin
 
-WANTS=("${BASE[@]}" "${MP4[@]}" "$PGE")
+WANTS=("${BASE[@]}" "${MP4[@]}" "${AMD[@]}")
 check uefi-amd64 "PYROXENE AMD64 BOOT OK" \
 	qemu-system-x86_64 -smp 4 -display none -serial stdio \
 	-no-reboot \

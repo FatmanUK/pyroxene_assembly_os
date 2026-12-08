@@ -179,14 +179,44 @@ reap_check:		// the probe died: reclaim, respawn
 	jb 1b
 	ret			// no zombie: no line, the
 2:				// smoke run fails honestly
-	movl ticks(%rip), %eax	// 2 ticks: every CPU reloads
-	addl $2, %eax		// CR3 and drops the dead
-3:				// task's non-global entries
-	hlt			// (the real fix is an IPI
-	cmpl %eax, ticks(%rip)	// shootdown — pooled)
-	jb 3b
+	call tlb_shoot		// every CPU drops the dead
+	testl %eax, %eax	// task's translations NOW
+	jz 3f
+	cli
+	call con_lock
+	leaq s_shoot(%rip), %rsi
+	call con_puts
+	call con_unlock
+	sti
+3:
 	call reap
 	jmp respawn
+
+tlb_shoot:	// flush the dead task's entries on every
+	pushq %rbx	// CPU -> %eax 1 on full ack. Self by
+	movl $1, shoot_ack(%rip)	// CR3 reload, the
+	movq %cr3, %rax			// rest by IPI.
+	movq %rax, %cr3
+	cmpl $1, cpu_count(%rip)
+	jbe 3f
+	movl $0xfee00000, %ebx	// ICR: vector 0x21, fixed,
+	movl $0xc4021, 0x300(%rbx)	// assert, all-but-self
+	movl ticks(%rip), %ebx	// bounded wait, IRQs on: our
+	addl $100, %ebx		// own ticks keep flowing
+1:
+	movl shoot_ack(%rip), %eax
+	cmpl cpu_count(%rip), %eax
+	je 3f
+	hlt
+	cmpl %ebx, ticks(%rip)
+	jb 1b
+	xorl %eax, %eax		// timed out: no full ack, no
+	jmp 4f			// line — smoke fails honestly
+3:
+	movl $1, %eax
+4:
+	popq %rbx
+	ret
 
 reap:			// free slot 3's pages; prove it
 	movq task_root + 24(%rip), %rdi
@@ -316,6 +346,8 @@ s_mp:	.asciz "PYROXENE MP x"
 s_mpok:	.asciz " OK\r\n"
 s_reap:	.asciz "PYROXENE REAP OK\r\n"
 s_resp:	.asciz "PYROXENE RESPAWN OK\r\n"
+s_shoot:
+	.asciz "PYROXENE SHOOT OK\r\n"
 
 	.section .data
 	.global sched_on, cur, task_sp, kstack, task_root
@@ -333,6 +365,9 @@ task_ustk:
 	.quad 0, 0, 0, 0, 0, 0, 0	// user stack pages
 state:	.long 0, 0, 0, 0, 0, 0, 0	// FREE/READY/RUNNING/
 slock:	.long 0			// ZOMBIE; slock guards all
+	.global shoot_ack	// shoot_stub (irq.s) counts in
+shoot_ack:
+	.long 0
 cpu_mask:
 	.long 0			// CPUs seen marking user code
 cnt_a:	.long 0
