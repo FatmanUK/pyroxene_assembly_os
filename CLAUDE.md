@@ -1,7 +1,8 @@
 # Pyroxene — bare-metal assembly OS
 
-Targets: amd64, arm64, x86 (32-bit). Tested in QEMU until
-real hardware (IP-KVM) is available.
+Targets: amd64 and arm64 (32-bit x86 was dropped in M22:
+unreachable on modern hardware, tripled the work). Tested
+in QEMU until real hardware (IP-KVM) is available.
 
 ## Standing orders
 
@@ -24,19 +25,19 @@ real hardware (IP-KVM) is available.
 
 - `make` — build all arches into `build/<arch>/`, UEFI
   artifacts included
-- `make run-amd64 | run-arm64 | run-x86` — boot in QEMU with
+- `make run-amd64 | run-arm64` — boot in QEMU with
   serial on stdio; `run-uefi-amd64 | run-uefi-arm64` boot
   through OVMF/AAVMF (vvfat ESP)
-- `make smoke` — five boots (BIOS x86/amd64, Image arm64,
+- `make smoke` — four boots (BIOS amd64, Image arm64,
   both UEFI), assert the full feature list per boot
 - `make prove` — proving harness (`scripts/prove.sh`):
   static artifact/style proofs, a RAM/CPU boot matrix
   (512M/3G/6G, -smp 1 degradation), shell-driven property
   tests (incl. a >4 GiB poke/peek roundtrip), exact-fault
-  negative tests — 24 checks
+  negative tests — 19 checks
 
 Toolchain: clang/lld 18 (integrated assembler),
-llvm-objcopy, qemu-system-{x86_64,i386,aarch64} 8.2,
+llvm-objcopy, qemu-system-{x86_64,aarch64} 8.2,
 ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
 
 ## Architecture notes & traps
@@ -44,7 +45,7 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
 - **Unified source tree: all GAS syntax.** NASM was dropped
   (it is x86-only and cannot target ARM64). Every `.s` is
   assembled by clang's integrated assembler with the arch's
-  triple (`i686/x86_64/aarch64-unknown-none-elf`); one pair
+  triple (`x86_64/aarch64-unknown-none-elf`); one pair
   of shared linker scripts (`arch/boot.ld`,
   `arch/kernel.ld` with `--defsym KBASE=`) links everything
   via ld.lld. Real-mode code uses `.code16`; lld 18 handles
@@ -52,9 +53,9 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
 - Boot sectors pad themselves with `.org 510` + signature;
   keep all boot-sector data in `.text` or the padding and
   objcopy output break.
-- Boot path (x86/amd64): BIOS MBR at 0x7c00 reads a fixed
+- Boot path (amd64): BIOS MBR at 0x7c00 reads a fixed
   32-sector kernel area (CHS, INT 13h) to 0x8000, then mode
-  climb. amd64 adds identity paging of the low 2 MiB (PML4
+  climb with identity paging of the low 2 MiB (PML4
   0x1000, PDPT 0x2000, PD 0x3000, one 2 MiB page) before the
   far jump into long mode.
 - Disk images must be padded to 33 sectors (`truncate`) or
@@ -69,12 +70,11 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
 - Serial: COM1 0x3f8 initialised to 115200 8N1 before use
   (QEMU tolerates no init; real hardware will not).
 - Console API (`arch/<arch>/console.s`): con_init,
-  con_putc, con_puts, con_puthex. Args: x86 char %bl / str
-  %esi / val %eax (8 digits); amd64 %bl / %rsi / %rax (16);
-  arm64 w0 / x0 / x0 (16). Clobbers documented per file;
-  callers keep state in preserved regs (%ebp/%edi,
-  %rbp/%rdi, x19-x29).
-- Traps (`arch/<arch>/trap.s`): x86/amd64 IDTs are filled
+  con_putc, con_puts, con_puthex. Args: amd64 char %bl /
+  str %rsi / val %rax (16 digits); arm64 w0 / x0 / x0
+  (16). Clobbers documented per file; callers keep state
+  in preserved regs (%rbp/%rdi, x19-x29).
+- Traps (`arch/<arch>/trap.s`): the amd64 IDT is filled
   at runtime from a stub table — static gate encoding
   splits offsets into halves and is not worth hand
   assembly. ISR stubs normalise to [vector][error][ip] by
@@ -90,7 +90,7 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   die in its FIFO clear) and asserts the "PYROXENE TRAP"
   dump. Don't remove it without replacing the smoke
   assertion.
-- VM: x86 PSE 4 MiB pages, amd64 2 MiB pages from a
+- VM: amd64 2 MiB pages from a
   64-entry PD pool (documented 64 GiB cap; the pool is
   .bss = RAM not image bytes, but _end must stay below the
   0x80000 EBDA line — 0x4d1e0 today), arm64 1 GiB L1
@@ -115,7 +115,7 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   0b11), dodging the EL0-writable=>EL1-PXN rule entirely.
 - TLB tags (M19): arm64 ASID = slot index in TTBR0 (TCR
   A1=0, 8-bit), nG on user leaves AND task-table fills; no
-  flush on switch. x86/amd64 use CR4.PGE instead — QEMU
+  flush on switch. amd64 uses CR4.PGE instead — QEMU
   8.2 TCG supports neither PCID nor INVPCID (probed with
   -cpu qemu64,enforce,+pcid; PCID is pooled hardware-only
   work). THE RULE: a global entry over any VA a task may
@@ -123,40 +123,52 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   per-task translation (stale-supervisor #PF / arm64
   dual-match TLB conflict). So globals exist only below
   pstart (kernel-image block, LAPIC/device mappings), and
-  pstart is rounded UP to the arch block size (2 MiB
-  amd64, 4 MiB x86) so no user page can share a global
+  pstart is rounded UP to the arch block size (2 MiB on
+  amd64) so no user page can share a global
   block. Toggling CR4.PGE flushes the WHOLE TLB, globals
   included — the big-hammer flush if ever needed. The AP
   trampoline must replay CR4.PGE.
-- User-fault containment + teardown (M15, reshaped M20):
-  trap entry checks origin (saved CS RPL / el0_sync EC !=
-  0x15) -> ufault: print ISOL OK once, then the task DIES
-  via sched_exit (sched_pick minus the sp save; old slot
-  -> ZOMBIE) and the CPU jumps into the irq stub's
-  exported resume tail (irq_resume) to run the picked
-  frame. Same lock lifetime as the tick path: slock held
+- User-fault containment + teardown (M15, reshaped M20,
+  M26): trap entry checks origin (saved CS RPL / el0_sync
+  EC != 0x15) -> ufault: print ISOL OK once, then the task
+  DIES via udie (user.s): sched_exit (sched_pick minus the
+  sp save; old slot -> ZOMBIE), then the CPU jumps into
+  the irq stub's exported resume tail (irq_resume) to run
+  the picked frame. Syscall 3 (exit) jumps into the SAME
+  udie — but only from the int 0x30 gate / svc path: dying
+  on the amd64 syscall/sysret fast path would leave the
+  CPU's GS swapped, so its dispatch has no nr 3 and falls
+  through. Same lock lifetime as the tick path: slock held
   until off the dying stack. NEVER free the kstack you
   are executing on — the reaper does it later. A probe
   task (slot 3, seeded with &ticks) proves this every
-  boot: smoke/prove assert ISOL OK, REAP OK, RESPAWN OK.
-- Reaper (kernel main, after mp_check): waits for the
-  ZOMBIE, flushes the dead translations (arm64 tlbi
-  aside1is for the slot's ASID; x86/amd64 wait 2 ticks so
-  every CPU's CR3 reload drops the non-global entries —
-  an IPI shootdown is the real fix, pooled), vm_free walks
-  the table tree freeing only task-owned pages (pstart
-  test; leaves never freed, the shared code page
+  boot: smoke/prove assert ISOL OK, REAP OK, RESPAWN OK,
+  EXIT OK (and SHOOT OK on amd64).
+- Reaper (kernel main, after mp_check; two phases since
+  M26): zwait for the ZOMBIE, flush the dead translations
+  — arm64 tlbi aside1is for the slot's ASID (inside
+  reap_free); amd64 tlb_shoot (M25): own CR3 reload, then
+  ICR 0xc4021 at LAPIC+0x300 (fixed vector 0x21, assert,
+  all-excluding-self shorthand) and a bounded IRQs-on wait
+  for shoot_ack == cpu_count (the 0x21 stub reloads CR3,
+  EOIs, lock-incs the ack; a target masked in its tick
+  handler takes it pending at iretq). reap_free: vm_free
+  walks the table tree freeing only task-owned pages
+  (pstart test; leaves never freed, the shared code page
   survives), stacks go back by hand (task_ustk/kstack
   arrays), slot -> FREE under slock (IRQs off, same rule
-  as con_lock). Proof is accounting: pmm_used (pmm is
-  single-caller: the one BSP main thread — init, reap,
-  respawn; counter unlocked by that contract) must return
-  to the pre-task-C baseline. The respawn into the freed
-  slot (mark(2) -> cnt_c) recycles the pages AND the
-  ASID/tag — the functional proof of the M19 flush
-  semantics.
+  as con_lock), and returns the accounting verdict:
+  pmm_used (pmm is single-caller: the one BSP main thread
+  — init, reap, respawn; counter unlocked by that
+  contract) back at the pre-task-C baseline. Callers print
+  their own line: REAP OK after the probe's fault death,
+  EXIT OK after the respawned uexit task (mark(2) ->
+  cnt_c -> RESPAWN OK, then exit(3)) dies voluntarily —
+  one boot proves the lifecycle twice, and the respawn
+  recycles the pages AND the ASID/tag (the functional
+  proof of the M19 flush semantics).
 - Scheduler (SMP): per-task state is one saved SP; the
-  tick handler saves a full frame (x86 pusha, amd64 15
+  tick handler saves a full frame (amd64 15
   GPRs + iretq frame, arm64 272-byte x0-x30+ELR+SPSR+
   SP_EL0 frame) and every CPU runs sched_pick over ONE
   global table: 7 slots (main, 3 user tasks, 3 AP idles),
@@ -170,7 +182,7 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
 - SMP scheduling traps: (1) the old slot must stay LOCKED
   until the picking CPU is off its stack — mark it READY
   early and another CPU resumes the frame and pushes into
-  memory the first CPU still executes on; amd64/x86 unlock
+  memory the first CPU still executes on; amd64 unlocks
   in the stub after the rsp switch, the arm64 pick is
   stack-free and unlocks after mov sp. (2) arm64 64-bit
   exclusives (ldxr/stxr Xt) alignment-fault on 4-aligned
@@ -193,6 +205,9 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   sysret needs no frame — pop r11/rcx then pop rsp itself,
   swapgs, sysretq. The demo loop does getticks via
   syscall and mark via int 0x30: USER OK proves both.
+  exit(3) is gate-only: a fast-path death would abandon
+  the stub with GS still swapped (swapgs restore first
+  would be needed), so syscall_entry never dispatches 3.
 - Shell: polled RX; `peek`/`poke` take hex; `trap` ends
   the session by design.
 - llvm-objcopy -O binary does not materialise trailing
@@ -209,32 +224,31 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   a fixed buffer: dword count at 0x4000, 24-byte entries
   from 0x4008 (amd64 page tables end at 0x3fff). mem_init
   prints the map and picks the largest usable region
-  >=1 MiB (x86 skips entries with high dwords set — PAE
-  out of scope).
+  >=1 MiB.
 - pmm is a bitmap allocator (alloc/free, bitmap at region
   start); arm64 skips the first 2 MiB of RAM (DTB at
-  base, kernel at +0x80000); x86/amd64 round pstart up to
+  base, kernel at +0x80000); amd64 rounds pstart up to
   the paging block size for the TLB global policy. It is
   single-caller by contract (only the BSP main thread:
   init, reap, respawn) — pmm_used is unlocked for the
   same reason and is the reap proof.
-- IRQs: both x86 and amd64 tick from the LAPIC timer at
+- IRQs: amd64 ticks from the LAPIC timer at
   100 Hz (PIT used only as the calibration one-shot; PICs
-  remapped then FULLY masked; EOI = LAPIC+0xb0). x86 uses
-  absolute MMIO addressing (movl $v, LAPIC+reg) — its
-  4 MiB LAPIC page is PDE 1019 (base 0xfec00000, PCD|PWT).
+  remapped then FULLY masked; EOI = LAPIC+0xb0).
   All 16 IRQ gates point at a spurious sink first; gates
-  are set via idt_set in trap.s.
-  arm64: GICv2 at 0x08000000/0x08010000 (QEMU virt
-  default), EL1 physical timer is PPI 30, rearmed by
+  are set via idt_set in trap.s (0x21 is then retargeted
+  to the shootdown stub).
+  arm64: GICv2 bases come from the DTB (gicd_base/
+  gicc_base; virt: 0x08000000/0x08010000), EL1 physical
+  timer is PPI 30, rearmed by
   writing cntp_tval_el0 each tick; never EOI INTID 1023.
   The vector-table IRQ slots (0x080/0x280) branch to
   irq_handler, the rest to trap_common.
 - Makefile trap: an inline comment after a variable value
   embeds trailing whitespace in the value — keep comments on
   their own line.
-- User mode: x86/amd64 run a kernel GDT (user.s; per-CPU
-  TSSes with esp0/rsp0, installed BEFORE trap_init — amd64
+- User mode: amd64 runs a kernel GDT (user.s; per-CPU
+  TSSes with rsp0, installed BEFORE trap_init — the
   gates use selector 0x08 of the new GDT, nothing depends
   on the boot GDT anymore, which the UEFI path requires).
   Syscall gate is int 0x30 (int 0x80 would need a
@@ -242,12 +256,12 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   gates 48-63 are otherwise never written). The gate's
   DPL3 is patched into the type word after idt_set.
   Per-task kernel stacks: the switch path retargets
-  TSS.esp0/rsp0 (+ percpu rsp0 for syscall on amd64);
+  TSS.RSP0 (+ percpu rsp0 for syscall);
   arm64 keeps SP_EL1 per task naturally and SP_EL0 lives
   in the frame at offset 264.
 - VMSAv8 rule: a block writable at EL0 is never executable
-  at EL1 (M9's shared EL0-RWX window and x86's
-  U/S-everywhere died in M15 — see the isolation bullet;
+  at EL1 (M9's shared EL0-RWX window died in M15 — see
+  the isolation bullet;
   user code pages are now EL0-RO+exec in per-task L3s).
   Kernel memory is unreachable from EL0 on all arches.
 - amd64 LAPIC: 0xfee00000 is NOT covered by the RAM
@@ -255,9 +269,11 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   be WB-cached), kernel-only. SVR spurious vector reuses
   the 0x2f sink gate. Timer calibrated against a polled
   one-shot PIT; both PICs remapped then fully masked.
-- arm64 PL011 is really programmed now (IBRD 13/FBRD 1 for
-  115200 at QEMU virt's 24 MHz UARTCLK; real boards differ
-  — read the clock from the DTB when hardware lands).
+- arm64 PL011 base and UARTCLK come from the DTB (M23:
+  fdt.s fills uart_base/uart_clk before con_init; QEMU
+  virt defaults preset in .data keep DTB-less ELF debug
+  boots alive) and con_init computes the 115200 divisor
+  from the clock (13/1 reproduced at 24 MHz).
   Register split inside console.s: con_puts cursor x10,
   con_puthex x11-x14, UART scratch x15 — a putc draft that
   polled FR into w10 silently ate every string's tail while
@@ -265,8 +281,9 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
 - SMP: amd64 trampoline is linked standalone at 0x7000 and
   .incbin'd into smp.s (no PIC games); mailbox 0x6f00 holds
   CR3/stack/entry; APs woken one at a time (single stack
-  slot), delays ride the tick. arm64 PSCI CPU_ON answers on
-  the HVC conduit (QEMU virt, no EL3); context-id carries
+  slot), delays ride the tick. arm64 PSCI CPU_ON uses the
+  conduit the DTB names (psci_smc: smc #0 or hvc #0; QEMU
+  virt, no EL3, says hvc); context-id carries
   the stack and arrives in x0. Secondaries replay the BSP
   MMU setup BEFORE ldxr/stxr (exclusives are reliable only
   on cacheable mappings). Bring-up degrades gracefully at
@@ -305,3 +322,22 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   last) and >4 GiB RAM vanishes. e820_fill merges adjacent
   same-type regions (16 entries) and caps at 256 (buffer
   0x4008-0x5808, below the 0x6f00 SMP mailbox).
+- FDT traps (fdt.s, the generic walker; mem.s keeps its
+  single-purpose memory walk): every field is big-endian
+  (rev after load); "compatible" is a NUL-separated string
+  LIST — match any entry exactly, never strcmp the whole
+  value; reg cell sizes come from #address-cells/
+  #size-cells (virt: 2/2, so u64 pairs); the UART clock
+  rides a phandle ("clocks" u32 -> that node's
+  "clock-frequency"). DTB-discovered bases live in .data
+  with QEMU virt defaults preset: secondaries read them
+  after their MMU replay (cacheable, safe) and failures
+  fall back to a bootable configuration.
+- A new proof line can break an existing feeder: the DTB
+  GIC line's bare " c=" field matched prove's 'c=' grep
+  before the PMM line it wanted — anchor feeder greps to
+  the full line ("PYROXENE PMM"). The same failure exposed
+  two harness holes: a checker that prints PASS even after
+  a failed assertion (compare the fail counter before and
+  after), and a gate command that pipes prove through grep
+  and so masks its exit code.

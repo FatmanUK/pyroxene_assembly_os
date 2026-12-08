@@ -2,22 +2,48 @@
 
 ## 1. Current Goal & Next 3 Steps
 
-Goal: a bare-metal assembly OS booting on amd64, arm64 and
-x86, developed against QEMU, later real hardware via IP-KVM.
+Goal: a bare-metal assembly OS booting on amd64 and arm64
+(32-bit x86 dropped in M22), developed against QEMU, later
+real hardware via IP-KVM.
 
 Next milestone to be decided (candidate pool: amd64 PCID
 when real hardware arrives — QEMU TCG has no PCID/INVPCID;
-a real TLB shootdown IPI to replace the reaper's 2-tick
-wait; a voluntary exit syscall sharing the sched_exit
-path; the PL011 DTB clock read, REQUIRED before real
-arm64 hardware — see docs/HARDWARE.md; x86 PAE if 32-bit
-big RAM ever matters; grow `make prove` with every
-feature).
+the GICv3 system-register CPU interface for boards without
+GICv2 compatibility; board bring-up when the IP-KVM rig
+lands — docs/HARDWARE.md is the checklist; grow
+`make prove` with every feature).
 
 ## 2. State of Play
 
 Scaffold landed and smoke-tested (2026-12-07):
 
+- Milestones 22-26 (2026-12-08): dropped 32-bit x86 —
+  nothing modern is 32-bit-only, no 32-bit UEFI path, and
+  it tripled per-milestone work; two targets, four boots.
+  arm64 DTB discovery (new generic walker `fdt.s`: node by
+  compatible — a NUL-separated LIST, match any entry —
+  property by name, node by phandle): PL011 base and
+  UARTCLK (con_init computes the divisor; the REQUIRED
+  pre-hardware change), GICv2 GICD/GICC bases (irq.s
+  loads .data vars the secondaries reread safely), PSCI
+  conduit (smp_init branches hvc/smc on the DTB's
+  "method"); defaults preset in .data keep DTB-less ELF
+  debug boots alive; smoke/prove assert the exact virt
+  values. amd64 TLB shootdown IPI (vector 0x21, ICR
+  0xc4021 all-excluding-self; shoot_ack counted to
+  cpu_count, bounded IRQs-on wait) replaces the reaper's
+  2-tick window: PYROXENE SHOOT OK. Exit syscall (nr 3,
+  gate/svc only — dying on the syscall/sysret fast path
+  would leave GS swapped): shares ufault's dying tail
+  (udie); the respawned task now runs uexit (mark(2),
+  then exit(3)), so one boot proves the lifecycle twice —
+  fault death, reap, respawn, voluntary death, reap:
+  PYROXENE EXIT OK on the second accounting roundtrip.
+  Harness lessons: the GIC proof line's " c=" broke the
+  prove feeder's bare 'c=' grep (now anchored on
+  "PYROXENE PMM"); vprops printed PASS after a failed
+  check (now compares the fail counter); piping prove
+  through grep masked its exit code in the gate command.
 - Layout: `arch/<arch>/` per-arch sources; `build/<arch>/`
   outputs (gitignored); `scripts/smoke.sh`; `Makefile` is
   the build control system.
@@ -131,10 +157,10 @@ Scaffold landed and smoke-tested (2026-12-07):
 ## 3. Dependency Map & Version Log
 
 - clang 18.1.3 — all assembly (integrated assembler;
-  triples i686/x86_64/aarch64-unknown-none-elf)
+  triples x86_64/aarch64-unknown-none-elf)
 - ld.lld 18.1.3 — all kernel links
 - llvm-objcopy 18 — ELF → flat binary for BIOS path
-- qemu-system-{i386,x86_64,aarch64} 8.2.2 — test targets
+- qemu-system-{x86_64,aarch64} 8.2.2 — test targets
 - ovmf / qemu-efi-aarch64 2024.02 — UEFI firmware
   (/usr/share/OVMF/OVMF_CODE_4M.fd + VARS,
   /usr/share/qemu-efi-aarch64/QEMU_EFI.fd)
@@ -144,14 +170,14 @@ Scaffold landed and smoke-tested (2026-12-07):
 
 - amd64 mode climb: `arch/amd64/boot.s` (pm32/lm64) —
   verified 16→32→64 transition with minimal page tables.
-- COM1 init + putc/puts/puthex: `arch/{x86,amd64}/console.s`
+- COM1 init + putc/puts/puthex: `arch/amd64/console.s`
   — real-hardware-safe UART bring-up.
 - ISR stub macro + runtime IDT fill (idt_set):
-  `arch/{x86,amd64}/trap.s`.
+  `arch/amd64/trap.s`.
 - EL1 vector table + ESR/ELR dump: `arch/arm64/trap.s`.
 - Minimal big-endian FDT walker: `arch/arm64/mem.s`.
 - Linux Image header for -kernel/booti: `arch/arm64/kernel.s`.
-- PIC remap + PIT: `arch/{x86,amd64}/irq.s`; GICv2 + EL1
+- PIC remap + PIT: `arch/amd64/irq.s`; GICv2 + EL1
   timer with rearm: `arch/arm64/irq.s`.
 - MMU/paging bring-up: `arch/<arch>/vm.s` (arm64 TCR/MAIR
   values; amd64 fresh pml4 chain in .bss).
@@ -162,7 +188,7 @@ Scaffold landed and smoke-tested (2026-12-07):
 - QEMU poll-and-kill harness: `scripts/smoke.sh:check()` —
   QEMU has no clean exit on hlt/wfe; stdin feed is
   prompt-triggered off the live log.
-- Kernel GDT+TSS and syscall gate: `arch/{x86,amd64}/user.s`.
+- Kernel GDT+TSS and syscall gate: `arch/amd64/user.s`.
 - EL0 window mapping + PI task-loop copy:
   `arch/arm64/{vm,user}.s`.
 - LAPIC enable/calibrate (PIT-polled): `arch/amd64/irq.s`.
@@ -197,24 +223,36 @@ Scaffold landed and smoke-tested (2026-12-07):
   jumping into the exported `irq_resume` tail.
 - Table-tree free walk (ownership test, leaves kept):
   `vm_free`/`vm_freet` in `arch/<arch>/vm.s`.
-- Reap-by-accounting + respawn: `reap_check`/`reap`/
+- Reap-by-accounting + respawn, two phases (fault death,
+  then voluntary exit): `reap_check`/`reap_free`/`zwait`/
   `respawn` in `arch/<arch>/sched.s` with `pmm_used`.
+- Generic DTB discovery (node by compatible-list entry,
+  property, phandle; BE handling): `arch/arm64/fdt.s`.
+- TLB shootdown IPI (ICR send + ack-counted stub):
+  `tlb_shoot` in `arch/amd64/sched.s` + `shoot_stub` in
+  `arch/amd64/irq.s`.
+- The shared dying tail (fault AND exit syscall): `udie`
+  in `arch/<arch>/user.s`.
 
 ## 5. Tested & Passing Status Confirmation
 
-`make smoke` on 2026-12-08 (milestone 21): PASS x86, amd64,
+`make smoke` on 2026-12-08 (milestone 26): PASS amd64,
 arm64, uefi-amd64, uefi-arm64 — each asserts banner, MEM
 map, TLB PGE/ASID OK (tagged-TLB config proven by
-readback), VM OK, REUSE OK, TICK OK (LAPIC on x86 and
-amd64), USER OK (both syscall paths on amd64), ISOL OK
+readback), the DTB UART and GIC lines with the exact virt
+values (arm64), VM OK, REUSE OK, TICK OK,
+USER OK (both syscall paths on amd64), ISOL OK
 (contained user fault from the probe task), SCHED OK,
-SMP x4 OK and MP x4 OK (amd64/arm64; MP x1 on x86),
+SMP x4 OK and MP x4 OK,
+SHOOT OK (amd64: every CPU acked the shootdown IPI),
 REAP OK (the dead probe's pages all back, by pmm_used
 accounting), RESPAWN OK (a new task on the recycled pages
-and ASID marks), the `pyx>` prompt, and the TRAP dump
-driven over stdin. `make prove` on the same date: 24/24
-(static proofs, 512M/3G/6G matrix with the per-arch TLB
-line, -smp 1 degradation to SMP/MP x1, UEFI at 3G and 6G,
+and ASID marks), EXIT OK (that task died by exit(3) and
+reaped clean again), the `pyx>` prompt, and the TRAP dump
+driven over stdin. `make prove` on the same date: 19/19
+(static proofs, 512M/3G/6G matrix with the per-arch TLB,
+DTB and SHOOT lines, -smp 1 degradation to SMP/MP x1, UEFI
+at 3G and 6G,
 ticks monotonicity, poke/peek roundtrips low and at 5 GiB,
 kernel text readback, exact #PF / translation-fault /
 breakpoint dumps).

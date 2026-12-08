@@ -18,6 +18,12 @@ the smoke test on every run:
 - **Memory discovery**: E820 in real mode (amd64, and
   synthesized from the UEFI memory map on that path); DTB
   walk (arm64).
+- **DTB-driven hardware discovery** (arm64): the PL011
+  base and clock (the console computes its own divisor),
+  the GICv2 distributor/CPU-interface bases, and the PSCI
+  conduit (hvc/smc) all come from the device tree, with
+  QEMU virt defaults as the fallback — the discovered
+  values are printed and asserted on every boot.
 - **Virtual memory**: full-RAM identity map — amd64 2 MiB
   pages up to 64 GiB (RAM above 4 GiB
   included; the PCI hole stays unmapped), arm64 1 GiB
@@ -29,13 +35,18 @@ the smoke test on every run:
   kernel and the other tasks keep running, proven by a
   deliberate probe task on every boot (`ISOL OK`).
 - **Tagged TLBs**: no flush on task switch — arm64 ASIDs
-  (one per slot), x86/amd64 global kernel pages
+  (one per slot), amd64 global kernel pages
   (`CR4.PGE`), configuration proven by readback on every
   boot (`TLB ASID/PGE OK`).
 - **Task teardown**: a dead task is reaped — its page
   tables, stacks and ASID all return, proven by allocator
   accounting (`REAP OK`) and by a new task respawned onto
-  the recycled pages (`RESPAWN OK`).
+  the recycled pages (`RESPAWN OK`). Stale translations
+  are flushed deterministically: a broadcast `tlbi` on
+  arm64, a cross-CPU shootdown IPI on amd64 (`SHOOT OK`).
+  Tasks can also die voluntarily via the exit syscall —
+  the respawned task does, and is reaped clean a second
+  time (`EXIT OK`).
 - **Physical allocator**: bitmap with alloc/free.
 - **Interrupts & time**: LAPIC timer (amd64, PICs
   fully masked), GICv2 + EL1 generic timer (arm64).
@@ -106,8 +117,9 @@ assumption by file) for when the IP-KVM rig arrives.
 - Console API per arch (`con_init/putc/puts/puthex/getc`);
   register conventions are documented at the top of each
   `console.s`.
-- Syscall ABI: number in `%eax`/`%rax`/`x8`, argument in
-  `%ebx`/`%rdi`/`x0`; 1 = getticks, 2 = mark(n).
+- Syscall ABI: number in `%rax`/`x8`, argument in
+  `%rdi`/`x0`; 1 = getticks, 2 = mark(n), 3 = exit (gate/
+  svc only — never the amd64 fast path).
 - Every milestone lands as one GPG-signed commit whose
   message records what was *found*, with the smoke test
   green across all four boots.

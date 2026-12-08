@@ -85,12 +85,12 @@ The serial console is the only output and the only input.
   by `con_init` (real hardware needs that init; QEMU
   merely tolerates it). A board without legacy COM1 (most
   modern amd64) needs a PCIe/MMIO UART port — not written.
-- arm64: PL011, 115200 8N1. **The divisor is hardcoded for
-  QEMU virt's 24 MHz UARTCLK** (IBRD 13 / FBRD 1 in
-  `arch/arm64/console.s`). REQUIRED pre-hardware change:
-  read the UART base and clock from the DTB
-  (`/pl011@.../clocks` -> fixed-clock frequency) instead
-  of assuming 0x09000000 / 24 MHz.
+- arm64: PL011, 115200 8N1. DONE (M23): the UART base and
+  clock are read from the DTB (`fdt.s`:
+  `/pl011@.../clocks` -> fixed-clock frequency) and
+  `con_init` computes the divisor from the clock; the
+  QEMU virt values (0x09000000 / 24 MHz) remain only as
+  the DTB-less fallback.
 - The IP-KVM's serial capture is the smoke log. Feed
   keystrokes only after `pyx>` shows: bytes sent before
   con_init die in its FIFO clear (same rule the smoke
@@ -100,9 +100,9 @@ The serial console is the only output and the only input.
 
 | Assumption | Where | Hardware reality |
 |---|---|---|
-| PL011 at 0x09000000, 24 MHz | `arch/arm64/console.s` | read from DTB (required) |
-| GICv2 at 0x08000000/0x08010000 | `arch/arm64/irq.s` | read from DTB; a GICv3 board needs system-register GICC code |
-| PSCI on the HVC conduit | `arch/arm64/smp.s` | DTB `/psci` says HVC or SMC; firmware with EL3 uses SMC |
+| PL011 at 0x09000000, 24 MHz | `arch/arm64/console.s` | DONE (M23): read from the DTB, divisor computed |
+| GICv2 at 0x08000000/0x08010000 | `arch/arm64/irq.s` | DONE (M24): read from the DTB; a GICv3-only board still needs system-register GICC code |
+| PSCI on the HVC conduit | `arch/arm64/smp.s` | DONE (M24): conduit from DTB `/psci` "method" (hvc or smc) |
 | RAM base 0x40000000, kernel at +0x80000 | `arch/kernel.ld`, Makefile | board-specific KBASE |
 | LAPIC at 0xfee00000, PIT present | `arch/amd64/irq.s` | standard on PCs; PIT may be absent on very new boards (use another calibration source) |
 | pc E820 shape, GiB-3 PCI hole RAM-free | `arch/amd64/vm.s` | real holes differ; the map trusts E820, only the hole PDE is hardcoded |
@@ -115,10 +115,13 @@ The serial console is the only output and the only input.
 
 1. Power-cycle via the KVM, capture serial from reset.
 2. Expect, in order, the same checklist smoke asserts:
-   banner (`PYROXENE <ARCH> BOOT OK`), `MEM` map lines,
+   banner (`PYROXENE <ARCH> BOOT OK`), the `DTB UART`/
+   `DTB GIC` lines with the board's real values (arm64),
+   `MEM` map lines,
    `TLB PGE/ASID OK`, `VM OK`, `PMM ... REUSE OK`,
    `TICK OK`, `SMP x<n> OK`, `USER OK`, `ISOL OK`,
-   `SCHED OK`, `MP x<n> OK`, `REAP OK`, `RESPAWN OK`,
+   `SCHED OK`, `MP x<n> OK`, `SHOOT OK` (amd64),
+   `REAP OK`, `RESPAWN OK`, `EXIT OK`,
    then the `pyx>` prompt.
 3. At the prompt, drive the property tests by hand (what
    `prove.sh` feeds): `ticks` twice (monotonic), `poke` /
