@@ -63,10 +63,51 @@ irq_init:
 	ret
 
 irq0_stub:
-	pushq %rax
+	pushq %rax		// full frame: switchable
+	pushq %rcx
+	pushq %rdx
+	pushq %rbx
+	pushq %rbp
+	pushq %rsi
+	pushq %rdi
+	pushq %r8
+	pushq %r9
+	pushq %r10
+	pushq %r11
+	pushq %r12
+	pushq %r13
+	pushq %r14
+	pushq %r15
 	incl ticks(%rip)
 	movb $0x20, %al		// EOI to master PIC
 	outb %al, $PICM_CMD
+	cmpl $0, sched_on(%rip)
+	je 1f
+	movl cur(%rip), %edx	// save SP, pick next slot
+	leaq task_sp(%rip), %rcx
+	movq %rsp, (%rcx,%rdx,8)
+	incl %edx
+	cmpl $3, %edx
+	jb 2f
+	xorl %edx, %edx
+2:
+	movl %edx, cur(%rip)
+	movq (%rcx,%rdx,8), %rsp
+1:
+	popq %r15
+	popq %r14
+	popq %r13
+	popq %r12
+	popq %r11
+	popq %r10
+	popq %r9
+	popq %r8
+	popq %rdi
+	popq %rsi
+	popq %rbp
+	popq %rbx
+	popq %rdx
+	popq %rcx
 	popq %rax
 	iretq
 
@@ -87,5 +128,6 @@ irq_wait:			// sleep until 5 ticks passed
 t_ok:	.asciz "PYROXENE TICK OK\r\n"
 
 	.section .data
+	.global ticks
 	.balign 4
 ticks:	.long 0

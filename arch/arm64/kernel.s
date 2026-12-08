@@ -38,6 +38,9 @@ entry:
 	bl pmm_test
 	bl irq_init
 	bl irq_wait
+	bl sched_init
+	bl sched_start
+	bl sched_check
 	brk #0			// trap-path self-test
 1:
 	wfe

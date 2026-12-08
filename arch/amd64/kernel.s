@@ -18,6 +18,9 @@ _start:
 	call pmm_test
 	call irq_init
 	call irq_wait
+	call sched_init
+	call sched_start
+	call sched_check
 	int3			// trap-path self-test
 1:
 	hlt

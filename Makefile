@@ -47,7 +47,8 @@ arm64: $(B)/arm64/kernel.bin
 
 # Kernel objects, linked in order: entry object first so
 # _start lands at KBASE for the flattened BIOS path.
-KOBJS	:= kernel.o console.o trap.o mem.o vm.o pmm.o irq.o
+KOBJS	:= kernel.o console.o trap.o mem.o vm.o pmm.o \
+	irq.o sched.o
 
 $(B)/%.o: arch/%.s
 	@mkdir -p $(@D)
