@@ -189,12 +189,30 @@ slot_lock:		// take slock; IRQs must be off
 	cbnz w11, 1b
 	ret
 
-reap_check:		// the probe died: reclaim, respawn
-	stp x29, x30, [sp, #-16]!
-	stp x19, x20, [sp, #-16]!
-	ldr x9, =ticks		// wait <= 100 ticks for the
-	ldr x19, [x9]		// ZOMBIE
-	add x19, x19, #100
+reap_check:	// the probe died: reclaim, respawn, then
+	stp x29, x30, [sp, #-16]!	// reap again when
+	bl zwait	// the respawned task exits. Missing
+	cbz w0, 9f	// zombie or unbalanced accounting:
+	bl reap_free	// no line, smoke fails honestly.
+	cbz w0, 2f
+	ldr x0, =s_reap
+	bl lprint
+2:
+	bl respawn
+	bl zwait		// phase 2: D died by exit(3)
+	cbz w0, 9f
+	bl reap_free
+	cbz w0, 9f
+	ldr x0, =s_exit
+	bl lprint
+9:
+	ldp x29, x30, [sp], #16
+	ret
+
+zwait:			// slot 3 ZOMBIE within 100 ticks?
+	ldr x9, =ticks	// -> w0 1/0
+	ldr x12, [x9]
+	add x12, x12, #100
 1:
 	ldr x9, =state
 	ldr w10, [x9, #12]
@@ -203,20 +221,31 @@ reap_check:		// the probe died: reclaim, respawn
 	wfi
 	ldr x9, =ticks
 	ldr x10, [x9]
-	cmp x10, x19
+	cmp x10, x12
 	b.lo 1b
-	b 3f			// no zombie: no line, the
-2:				// smoke run fails honestly
-	bl reap
-	bl respawn
-3:
+	mov w0, #0
+	ret
+2:
+	mov w0, #1
+	ret
+
+lprint:			// print x0 under the MP lock
+	stp x29, x30, [sp, #-16]!
+	stp x19, x20, [sp, #-16]!
+	mov x19, x0
+	msr daifset, #2
+	bl con_lock
+	mov x0, x19
+	bl con_puts
+	bl con_unlock
+	msr daifclr, #2
 	ldp x19, x20, [sp], #16
 	ldp x29, x30, [sp], #16
 	ret
 
-reap:			// flush ASID 3, free slot 3's
-	stp x29, x30, [sp, #-16]!	// pages, prove it
-	mov x0, #3
+reap_free:	// flush ASID 3, free slot 3's pages ->
+	stp x29, x30, [sp, #-16]!	// w0 1 if the
+	mov x0, #3			// accounting balances
 	lsl x0, x0, #48		// the dead task's ASID: kill
 	tlbi aside1is, x0	// its tagged entries on every
 	dsb ish			// CPU (IS = broadcast)
@@ -238,26 +267,22 @@ reap:			// flush ASID 3, free slot 3's
 	ldr x9, =slock
 	stlr wzr, [x9]
 	msr daifclr, #2
-	ldr x9, =pmm_used	// every page back?
+	mov w0, #0		// every page back?
+	ldr x9, =pmm_used
 	ldr x10, [x9]
 	ldr x9, =reap_base
 	ldr x11, [x9]
 	cmp x10, x11
 	b.ne 1f
-	msr daifset, #2
-	bl con_lock
-	ldr x0, =s_reap
-	bl con_puts
-	bl con_unlock
-	msr daifclr, #2
+	mov w0, #1
 1:
 	ldp x29, x30, [sp], #16
 	ret
 
-respawn:		// a new task in the freed slot,
-	stp x29, x30, [sp, #-16]!	// recycling pages:
-	mov x19, #3			// mark(2) -> cnt_c
-	ldr x9, =ucode
+respawn:	// task D in the freed slot, recycling its
+	stp x29, x30, [sp, #-16]!	// pages: mark(2) ->
+	mov x19, #3			// cnt_c, then exit(3)
+	ldr x9, =ucode_exit
 	ldr x20, [x9]
 	mov x21, #2
 	bl mktask
@@ -283,12 +308,8 @@ respawn:		// a new task in the freed slot,
 	b.lo 1b
 	b 3f			// silent: smoke fails honestly
 2:
-	msr daifset, #2
-	bl con_lock
 	ldr x0, =s_resp
-	bl con_puts
-	bl con_unlock
-	msr daifclr, #2
+	bl lprint
 3:
 	ldp x29, x30, [sp], #16
 	ret
@@ -390,6 +411,7 @@ s_mp:	.asciz "PYROXENE MP x"
 s_mpok:	.asciz " OK\r\n"
 s_reap:	.asciz "PYROXENE REAP OK\r\n"
 s_resp:	.asciz "PYROXENE RESPAWN OK\r\n"
+s_exit:	.asciz "PYROXENE EXIT OK\r\n"
 
 	.section .data
 	.global sched_on, cur, task_sp, task_root, cnt_a, cnt_b

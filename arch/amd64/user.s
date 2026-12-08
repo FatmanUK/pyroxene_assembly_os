@@ -1,7 +1,9 @@
 // Pyroxene amd64 user mode: kernel GDT (frees the kernel
 // from the boot sector's GDT), per-CPU 64-bit TSSes (RSP0
 // for ring3->ring0 entry) and two syscall paths with one
-// ABI (nr %rax, arg %rdi; 1=getticks -> %rax, 2=mark(n)):
+// ABI (nr %rax, arg %rdi; 1=getticks -> %rax, 2=mark(n),
+// 3=exit — gate only: dying on the fast path would leave
+// this CPU's GS swapped, so its dispatch falls through):
 // the int $0x30 gate (CPU loads RSP0 from the TSS) and
 // the syscall/sysret fast path — STAR picks kernel CS
 // 0x08 and sysret CS/SS from base 0x10 (the GDT was laid
@@ -21,7 +23,7 @@
 	.code64
 	.section .text
 	.global user_init, sys_init, user_load, ufault
-	.global ucode, ucode_probe, gdtr
+	.global ucode, ucode_probe, ucode_exit, gdtr
 	.global sys_fast_init, percpu
 
 user_init:
@@ -158,8 +160,13 @@ sys_entry:			// runs on the task's kernel
 	jmp 3f
 1:
 	cmpq $2, %rax
-	jne 3f
+	jne 4f
 	call sys_mark
+	jmp 3f
+4:
+	cmpq $3, %rax
+	jne 3f
+	jmp udie		// exit: never returns
 3:
 	popq %r11
 	popq %r10
@@ -184,6 +191,9 @@ user_load:			// task loops -> one pmm page
 	movq ucode(%rip), %rax
 	addq $(uprobe - uloop), %rax
 	movq %rax, ucode_probe(%rip)
+	movq ucode(%rip), %rax
+	addq $(uexit - uloop), %rax
+	movq %rax, ucode_exit(%rip)
 	popq %rsi
 	popq %rdi
 	ret
@@ -202,6 +212,13 @@ uloop:
 uprobe:
 	movq (%r12), %rax
 	jmp uprobe
+uexit:
+	movq $2, %rax		// mark(%r12) once, then die
+	movq %r12, %rdi		// voluntarily
+	int $0x30
+	movq $3, %rax		// exit: gate only (the fast
+	int $0x30		// path can't die — swapgs)
+	jmp uexit
 uloop_end:
 
 ufault:				// ring-3 fault: contain it —
@@ -214,15 +231,17 @@ ufault:				// ring-3 fault: contain it —
 	call con_puts
 	call con_unlock
 1:
-	movl $0xfee00020, %eax	// this CPU (LAPIC id)
-	movq %rax, %rcx
-	movl (%rcx), %esi
+	jmp udie
+
+udie:				// the current task dies: slot
+	movl $0xfee00020, %eax	// -> ZOMBIE (this CPU's LAPIC
+	movq %rax, %rcx		// id picks the cur entry),
+	movl (%rcx), %esi	// resume the picked frame
 	shrl $24, %esi
-	call sched_exit		// slot -> ZOMBIE, lock held,
-	movq %rax, %rsp		// -> the next task's sp; this
-	movl $0, slock(%rip)	// kstack is abandoned for the
-	jmp irq_resume		// reaper (never freed by its
-				// own rider)
+	call sched_exit		// lock held until off this
+	movq %rax, %rsp		// stack; the kstack is
+	movl $0, slock(%rip)	// abandoned for the reaper
+	jmp irq_resume		// (never freed by its rider)
 
 sys_mark:		// %rdi: 0 -> cnt_a, 1 -> cnt_b,
 			// else cnt_c
@@ -278,6 +297,8 @@ isolf:	.long 0
 	.balign 8
 ucode:	.quad 0
 ucode_probe:
+	.quad 0
+ucode_exit:
 	.quad 0
 
 	.section .data

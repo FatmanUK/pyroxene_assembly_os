@@ -7,13 +7,14 @@
 // exception lands in ufault, which prints the ISOL line
 // once and parks the task at EL1 — the kernel and the
 // other tasks keep running. ABI: nr x8, arg x0;
-// 1=getticks -> x0, 2=mark(n); syscalls clobber x9-x15.
+// 1=getticks -> x0, 2=mark(n), 3=exit (the task dies via
+// udie); syscalls clobber x9-x15.
 // mark increments cnt_a/cnt_b and prints the USER line
 // once both are nonzero.
 
 	.section .text
 	.global user_load, sys_call, ufault
-	.global ucode, ucode_probe
+	.global ucode, ucode_probe, ucode_exit
 
 user_load:			// task loops -> one pmm page
 	stp x29, x30, [sp, #-16]!
@@ -22,6 +23,9 @@ user_load:			// task loops -> one pmm page
 	str x0, [x9]
 	add x10, x0, #(uprobe - uloop)
 	ldr x9, =ucode_probe
+	str x10, [x9]
+	add x10, x0, #(uexit - uloop)
+	ldr x9, =ucode_exit
 	str x10, [x9]
 	mov x11, x0
 	ldr x9, =uloop
@@ -58,6 +62,13 @@ uloop:
 uprobe:
 	ldr x0, [x20]
 	b uprobe
+uexit:
+	mov x8, #2		// mark(x19) once, then die
+	mov x0, x19		// voluntarily
+	svc #0
+	mov x8, #3		// exit
+	svc #0
+	b uexit
 uloop_end:
 
 ufault:				// EL0 fault: contain it — the
@@ -73,8 +84,11 @@ ufault:				// EL0 fault: contain it — the
 	bl con_puts
 	bl con_unlock
 2:
-	ldr x30, =irq_resume	// slot -> ZOMBIE; resume the
-	b sched_exit		// picked frame. This kstack is
+	b udie
+
+udie:				// the current task dies: slot
+	ldr x30, =irq_resume	// -> ZOMBIE; resume the picked
+	b sched_exit		// frame. This kstack is
 				// abandoned for the reaper
 
 sys_call:			// on the task's kernel stack
@@ -88,6 +102,10 @@ sys_call:			// on the task's kernel stack
 	b.ne 2f
 	b sys_mark
 2:
+	cmp x8, #3
+	b.ne 3f
+	b udie			// exit: never returns
+3:
 	eret
 
 sys_mark:		// x0: 0 -> cnt_a, 1 -> cnt_b,
@@ -147,6 +165,8 @@ i_ok:	.asciz "PYROXENE ISOL OK\r\n"
 	.balign 8
 ucode:	.quad 0
 ucode_probe:
+	.quad 0
+ucode_exit:
 	.quad 0
 umsg:	.long 0
 isolf:	.long 0

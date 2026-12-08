@@ -168,29 +168,59 @@ slot_lock:		// take slock; IRQs must be off
 2:
 	ret
 
-reap_check:		// the probe died: reclaim, respawn
-	movl ticks(%rip), %eax	// wait <= 100 ticks for the
-	addl $100, %eax		// ZOMBIE
+reap_check:	// the probe died: reclaim, respawn, then
+	call zwait	// reap again when the respawned
+	testl %eax, %eax	// task exits voluntarily.
+	jz 9f		// Missing zombie or unbalanced
+	call tlb_shoot	// accounting: no line, the smoke
+	testl %eax, %eax	// run fails honestly.
+	jz 1f
+	leaq s_shoot(%rip), %rsi
+	call lprint
+1:
+	call reap_free
+	testl %eax, %eax
+	jz 2f
+	leaq s_reap(%rip), %rsi
+	call lprint
+2:
+	call respawn
+	call zwait		// phase 2: D died by exit(3)
+	testl %eax, %eax
+	jz 9f
+	call tlb_shoot		// same flush, no reprint
+	call reap_free
+	testl %eax, %eax
+	jz 9f
+	leaq s_exit(%rip), %rsi
+	call lprint
+9:
+	ret
+
+zwait:			// slot 3 ZOMBIE within 100 ticks?
+	movl ticks(%rip), %ecx	// -> %eax 1/0
+	addl $100, %ecx
 1:
 	cmpl $3, state + 12(%rip)
 	je 2f
 	hlt
-	cmpl %eax, ticks(%rip)
+	cmpl %ecx, ticks(%rip)
 	jb 1b
-	ret			// no zombie: no line, the
-2:				// smoke run fails honestly
-	call tlb_shoot		// every CPU drops the dead
-	testl %eax, %eax	// task's translations NOW
-	jz 3f
+	xorl %eax, %eax
+	ret
+2:
+	movl $1, %eax
+	ret
+
+lprint:			// print %rsi under the MP lock
 	cli
+	pushq %rsi
 	call con_lock
-	leaq s_shoot(%rip), %rsi
+	popq %rsi
 	call con_puts
 	call con_unlock
 	sti
-3:
-	call reap
-	jmp respawn
+	ret
 
 tlb_shoot:	// flush the dead task's entries on every
 	pushq %rbx	// CPU -> %eax 1 on full ack. Self by
@@ -218,11 +248,11 @@ tlb_shoot:	// flush the dead task's entries on every
 	popq %rbx
 	ret
 
-reap:			// free slot 3's pages; prove it
-	movq task_root + 24(%rip), %rdi
-	call vm_free		// all its table pages
-	movq task_ustk + 24(%rip), %rax
-	call pmm_free
+reap_free:	// free slot 3's pages -> %eax 1 if the
+	movq task_root + 24(%rip), %rdi	// accounting
+	call vm_free		// balances. All its table
+	movq task_ustk + 24(%rip), %rax	// pages, then the
+	call pmm_free			// stacks by hand
 	movq kstack + 24(%rip), %rax
 	subq $4096, %rax	// kstack holds the stack TOP
 	call pmm_free
@@ -231,21 +261,17 @@ reap:			// free slot 3's pages; prove it
 	movl $0, state + 12(%rip)
 	movl $0, slock(%rip)
 	sti
-	movq pmm_used(%rip), %rax	// every page back?
-	cmpq reap_base(%rip), %rax
+	xorl %eax, %eax		// every page back?
+	movq pmm_used(%rip), %rcx
+	cmpq reap_base(%rip), %rcx
 	jne 1f
-	cli
-	call con_lock
-	leaq s_reap(%rip), %rsi
-	call con_puts
-	call con_unlock
-	sti
+	movl $1, %eax
 1:
 	ret
 
-respawn:		// a new task in the freed slot,
-	movl $3, %ebx	// recycling pages: mark(2) -> cnt_c
-	movq ucode(%rip), %rbp
+respawn:	// task D in the freed slot, recycling
+	movl $3, %ebx	// its pages: mark(2) -> cnt_c, then
+	movq ucode_exit(%rip), %rbp	// exit(3)
 	movl $2, %r13d
 	call mktask
 	cli
@@ -263,13 +289,8 @@ respawn:		// a new task in the freed slot,
 	jb 1b
 	ret			// silent: smoke fails honestly
 2:
-	cli
-	call con_lock
 	leaq s_resp(%rip), %rsi
-	call con_puts
-	call con_unlock
-	sti
-	ret
+	jmp lprint
 
 sched_start:
 	movl $1, sched_on(%rip)
@@ -348,6 +369,7 @@ s_reap:	.asciz "PYROXENE REAP OK\r\n"
 s_resp:	.asciz "PYROXENE RESPAWN OK\r\n"
 s_shoot:
 	.asciz "PYROXENE SHOOT OK\r\n"
+s_exit:	.asciz "PYROXENE EXIT OK\r\n"
 
 	.section .data
 	.global sched_on, cur, task_sp, kstack, task_root
