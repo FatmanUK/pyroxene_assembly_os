@@ -73,10 +73,27 @@ llvm-objcopy, qemu-system-{x86_64,i386,aarch64} 8.2.
   table must be 2 KiB aligned, entries 128 B apart; brk's
   ESR EC is 0x3C (0xf2000000). The arm64 entry needed a
   stack before any nested bl (4 KiB in .bss).
-- The kernel's deliberate `int3`/`brk #0` after the banner
-  is the trap-path self-test; the smoke test asserts both
-  the banner and the "PYROXENE TRAP" dump. Don't remove it
+- The deliberate `int3`/`brk #0` lives in the shell's
+  `trap` command; the smoke test feeds `trap\r` on QEMU
+  stdin (delayed 2 s: bytes sent at startup reach the
+  16550 before con_init, whose FIFO clear wipes them) and
+  asserts the "PYROXENE TRAP" dump. Don't remove it
   without replacing the smoke assertion.
+- VM: x86 PSE 4 MiB pages, amd64 2 MiB pages capped at
+  4 GiB (tables in runtime-zeroed .bss), arm64 1 GiB L1
+  blocks (GiB 0 = device for PL011/GIC; T0SZ=25, IPS
+  40-bit on cortex-a57; MMU on = caches on). aarch64 ADD
+  immediates are 12-bit: step cursors by 1 GiB via a
+  register. vm_test writes the LAST RAM page.
+- Scheduler: per-task state is one saved SP; the tick
+  handler saves a full frame (x86 pusha, amd64 15 GPRs +
+  iretq frame with null SS — legal at CPL0 in long mode —
+  arm64 272-byte x0-x30+ELR+SPSR frame) and round-robins 3
+  slots. New tasks are seeded stacks shaped exactly like
+  that frame. Exception entry masks IRQs, so the trap dump
+  freezes scheduling.
+- Shell: polled RX; `peek`/`poke` take hex; `trap` ends
+  the session by design.
 - llvm-objcopy -O binary does not materialise trailing
   .bss: anything in .bss (IDT, stacks) is NOT zeroed at
   load — initialise it at runtime before use. Zero-init

@@ -5,9 +5,9 @@
 Goal: a bare-metal assembly OS booting on amd64, arm64 and
 x86, developed against QEMU, later real hardware via IP-KVM.
 
-Next milestone to be decided (candidates: paging beyond
-2 MiB + real PMM with free, scheduler over the tick,
-serial-input monitor shell, UEFI/real-hardware boot path).
+Next milestone to be decided (candidates: UEFI/real-
+hardware boot path, LAPIC, real PL011 init, SMP bring-up,
+user mode / privilege separation).
 
 ## 2. State of Play
 
@@ -35,6 +35,14 @@ Scaffold landed and smoke-tested (2026-12-07):
 - Decisions: BIOS legacy boot for now (UEFI is future work
   for real hardware); fixed 32-sector kernel area read by
   the MBR; boot sectors self-pad with `.org 510`.
+- Milestones 6-8 (2026-12-08): full-RAM identity mapping
+  (x86 PSE 4 MiB, amd64 2 MiB pages to a 4 GiB cap, arm64
+  MMU+caches with 1 GiB blocks) proven by writing the last
+  RAM page; bitmap PMM with alloc/free (REUSE OK = freed
+  page comes back); preemptive round-robin scheduler (3
+  slots, frames on own stacks, SP-only task state);
+  serial monitor shell (help/ticks/mem/peek/poke/trap)
+  driven by smoke over QEMU stdin with a 2 s delay.
 - Milestones 3-5 (2026-12-07): memory discovery (E820 via
   boot sector to buffer at 0x4000; arm64 FDT walk of the
   DTB, booted via Linux Image header since bare ELFs get
@@ -78,6 +86,10 @@ Scaffold landed and smoke-tested (2026-12-07):
 - Linux Image header for -kernel/booti: `arch/arm64/kernel.s`.
 - PIC remap + PIT: `arch/{x86,amd64}/irq.s`; GICv2 + EL1
   timer with rearm: `arch/arm64/irq.s`.
+- MMU/paging bring-up: `arch/<arch>/vm.s` (arm64 TCR/MAIR
+  values; amd64 fresh pml4 chain in .bss).
+- Context switch + task seeding: `arch/<arch>/{irq,sched}.s`.
+- Line editor + hex parser: `arch/<arch>/shell.s`.
 - PL011 banner loop: `arch/arm64/kernel.s` — matches the
   proven pre-scaffold probe.
 - QEMU poll-and-kill harness: `scripts/smoke.sh:check()` —
@@ -85,8 +97,9 @@ Scaffold landed and smoke-tested (2026-12-07):
 
 ## 5. Tested & Passing Status Confirmation
 
-`make smoke` on 2026-12-07 (milestone 5): PASS x86, amd64,
-arm64 — each asserts banner, MEM map lines, PMM pages
-(consecutive 4 KiB: x86/amd64 from 0x100000, arm64 from
-0x40200000), TICK OK after 5 timer interrupts, and the
-TRAP dump from the deliberate breakpoint.
+`make smoke` on 2026-12-08 (milestone 8): PASS x86, amd64,
+arm64 — each asserts banner, MEM map, VM OK (last-page
+write), PMM REUSE OK (free/realloc same page), TICK OK,
+SCHED OK (both demo tasks ran), the `pyx>` prompt, and the
+TRAP dump raised by feeding `trap` to the shell over
+stdin. Interactive amd64 session verified ticks/peek/help.
