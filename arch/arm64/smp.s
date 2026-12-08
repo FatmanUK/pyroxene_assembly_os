@@ -1,0 +1,99 @@
+// Pyroxene arm64 SMP bring-up: PSCI CPU_ON through hvc #0
+// (QEMU virt without EL3 exposes PSCI on the HVC conduit)
+// for MPIDRs 1-3, one at a time; the context-id argument
+// carries each secondary's pmm_alloc'd stack top and
+// arrives in its x0. Secondaries enter at EL1, MMU off:
+// they replay the BSP's MMU setup (shared l1 table from
+// vm.s) BEFORE the atomic cpu_count bump — ldxr/stxr
+// exclusives are only architecturally reliable on
+// cacheable mappings — then park in wfi with IRQs masked.
+// Timeouts ride the timer tick. The scheduler stays
+// BSP-only.
+
+	.section .text
+	.global smp_init
+
+	.set PSCI_CPU_ON, 0xc4000003
+	.set TCRV, 0x200803519	// must match vm.s
+
+smp_init:
+	stp x29, x30, [sp, #-16]!
+	stp x19, x20, [sp, #-16]!
+	mov x19, #1		// target MPIDR 1-3
+1:
+	cmp x19, #4
+	b.hs 2f
+	bl pmm_alloc		// this secondary's stack
+	add x3, x0, #4096	// context id = stack top
+	ldr x0, =PSCI_CPU_ON
+	mov x1, x19
+	ldr x2, =ap_entry
+	hvc #0
+	bl ap_wait
+	add x19, x19, #1
+	b 1b
+2:
+	ldr x0, =s_smp
+	bl con_puts
+	ldr x9, =cpu_count
+	ldr w0, [x9]
+	add w0, w0, #'0'
+	bl con_putc
+	ldr x0, =s_ok
+	bl con_puts
+	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+ap_wait:			// cpu_count > x19, or timeout
+	ldr x9, =ticks
+	ldr x10, [x9]
+	add x10, x10, #50
+	ldr x11, =cpu_count
+1:
+	ldr w12, [x11]
+	cmp x12, x19
+	b.hi 2f
+	ldr x12, [x9]
+	cmp x12, x10
+	b.lo 1b
+2:
+	ret
+
+ap_entry:			// EL1, MMU off; x0 = stack top
+	mov sp, x0
+	mov x10, #0xff		// replay the BSP MMU setup
+	msr mair_el1, x10
+	ldr x10, =TCRV
+	msr tcr_el1, x10
+	ldr x10, =l1
+	msr ttbr0_el1, x10
+	dsb ish
+	isb
+	tlbi vmalle1
+	dsb nsh
+	isb
+	mrs x10, sctlr_el1
+	orr x10, x10, #1	// M
+	orr x10, x10, #(1 << 2)	// C
+	orr x10, x10, #(1 << 12) // I
+	msr sctlr_el1, x10
+	isb
+	ldr x9, =cpu_count	// check in, atomically
+1:
+	ldxr w10, [x9]
+	add w10, w10, #1
+	stxr w11, w10, [x9]
+	cbnz w11, 1b
+2:
+	wfi
+	b 2b
+
+	.section .rodata
+s_smp:	.asciz "PYROXENE SMP x"
+s_ok:	.asciz " OK\r\n"
+
+	.section .data
+	.balign 4
+cpu_count:
+	.long 1			// the boot CPU

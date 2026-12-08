@@ -134,6 +134,7 @@ vm_test:			// magic to the last RAM page
 v_ok:	.asciz "PYROXENE VM OK\r\n"
 
 	.section .bss
+	.global l1		// shared with secondaries (smp.s)
 	.balign 4096
 l1:	.skip 4096
 l2:	.skip 4096		// fully written by vm_map

@@ -13,7 +13,9 @@ fail=0
 
 # Every boot must emit the banner plus each of these, in
 # any order; the TRAP line prints last and ends the poll.
-WANTS=("PYROXENE MEM" "PYROXENE VM OK" "REUSE OK" \
+# WANTS is set per arch below (x86 stays uniprocessor and
+# has no SMP line).
+BASE=("PYROXENE MEM" "PYROXENE VM OK" "REUSE OK" \
 	"PYROXENE TICK OK" "PYROXENE USER OK" \
 	"PYROXENE SCHED OK" "pyx>" "PYROXENE TRAP")
 
@@ -49,16 +51,18 @@ check() {
 	fi
 }
 
+WANTS=("${BASE[@]}")
 check x86 "PYROXENE X86 BOOT OK" \
 	qemu-system-i386 -display none -serial stdio \
 	-no-reboot -drive format=raw,file=build/x86/os.img
 
+WANTS=("${BASE[@]}" "PYROXENE SMP x4 OK")
 check amd64 "PYROXENE AMD64 BOOT OK" \
-	qemu-system-x86_64 -display none -serial stdio \
+	qemu-system-x86_64 -smp 4 -display none -serial stdio \
 	-no-reboot -drive format=raw,file=build/amd64/os.img
 
 check arm64 "PYROXENE ARM64 BOOT OK" \
-	qemu-system-aarch64 -M virt -cpu cortex-a57 \
+	qemu-system-aarch64 -M virt -cpu cortex-a57 -smp 4 \
 	-display none -serial stdio \
 	-kernel build/arm64/kernel.bin
 

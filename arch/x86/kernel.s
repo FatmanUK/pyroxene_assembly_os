@@ -20,6 +20,7 @@ _start:
 	call pmm_test
 	call irq_init
 	call irq_wait
+	call smp_init		// no-op: x86 stays UP
 	call sched_init
 	call sched_start
 	call sched_check

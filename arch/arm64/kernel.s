@@ -39,6 +39,7 @@ entry:
 	bl user_init		// copy EL0 code (needs pmm)
 	bl irq_init
 	bl irq_wait
+	bl smp_init		// secondaries up (PSCI)
 	bl sched_init
 	bl sched_start
 	bl sched_check

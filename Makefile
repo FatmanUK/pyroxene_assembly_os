@@ -19,7 +19,8 @@ KSECT	:= 32
 IMGSZ	:= 16896
 
 QFLAGS		:= -display none -serial stdio -no-reboot
-ARM64_MACH	:= -M virt -cpu cortex-a57
+ARM64_MACH	:= -M virt -cpu cortex-a57 -smp 4
+AMD64_SMP	:= -smp 4
 
 TRIPLE_x86	:= i686-unknown-none-elf
 TRIPLE_amd64	:= x86_64-unknown-none-elf
@@ -35,7 +36,8 @@ KBASE_arm64	:= 0x40080000
 # Keep chained pattern-rule intermediates; the ELFs are
 # wanted for debugging (gdb symbol files).
 .PRECIOUS: $(B)/%.o $(B)/%/boot.elf $(B)/%/kernel.elf \
-	$(B)/%/boot.bin $(B)/%/kernel.bin
+	$(B)/%/boot.bin $(B)/%/kernel.bin \
+	$(B)/%/tramp.elf $(B)/%/tramp.bin
 
 all: amd64 arm64 x86
 
@@ -48,7 +50,7 @@ arm64: $(B)/arm64/kernel.bin
 # Kernel objects, linked in order: entry object first so
 # _start lands at KBASE for the flattened BIOS path.
 KOBJS	:= kernel.o console.o trap.o mem.o vm.o pmm.o \
-	irq.o sched.o shell.o user.o
+	irq.o sched.o shell.o user.o smp.o
 
 $(B)/%.o: arch/%.s
 	@mkdir -p $(@D)
@@ -66,6 +68,15 @@ $(B)/%/kernel.elf: $(addprefix $(B)/%/,$(KOBJS)) \
 $(B)/%/boot.bin: $(B)/%/boot.elf
 	$(OBJCOPY) -O binary $< $@
 
+# amd64 AP trampoline: own 0x7000 link, .incbin'd by smp.s.
+$(B)/%/tramp.elf: $(B)/%/tramp.o arch/tramp.ld
+	$(LLD) -T arch/tramp.ld -o $@ $<
+
+$(B)/%/tramp.bin: $(B)/%/tramp.elf
+	$(OBJCOPY) -O binary $< $@
+
+$(B)/amd64/smp.o: $(B)/amd64/tramp.bin
+
 $(B)/%/kernel.bin: $(B)/%/kernel.elf
 	$(OBJCOPY) -O binary $< $@
 
@@ -77,7 +88,7 @@ $(B)/%/os.img: $(B)/%/boot.bin $(B)/%/kernel.bin
 
 run-amd64: amd64
 	$(QEMU_AMD64) -drive format=raw,file=$(B)/amd64/os.img \
-		$(QFLAGS)
+		$(AMD64_SMP) $(QFLAGS)
 
 run-x86: x86
 	$(QEMU_X86) -drive format=raw,file=$(B)/x86/os.img \

@@ -20,6 +20,7 @@ _start:
 	call pmm_test
 	call irq_init
 	call irq_wait
+	call smp_init		// APs up (needs ticks + pmm)
 	call sched_init
 	call sched_start
 	call sched_check
