@@ -36,6 +36,7 @@ entry:
 	bl vm_test
 	bl pmm_init
 	bl pmm_test
+	bl user_init		// copy EL0 code (needs pmm)
 	bl irq_init
 	bl irq_wait
 	bl sched_init

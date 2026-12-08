@@ -92,6 +92,9 @@ irq0_stub:
 	xorl %edx, %edx
 2:
 	movl %edx, cur(%rip)
+	leaq kstack(%rip), %rax		// RSP0 for ring-3
+	movq (%rax,%rdx,8), %rax	// re-entry
+	movq %rax, tss + 4(%rip)
 	movq (%rcx,%rdx,8), %rsp
 1:
 	popq %r15

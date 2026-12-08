@@ -16,7 +16,7 @@ vm_init:
 	movl $(6 * 4096 / 8), %ecx
 	rep stosq
 	leaq pdpt(%rip), %rax
-	orq $3, %rax		// P | RW
+	orq $7, %rax		// P | RW | US
 	movq %rax, pml4(%rip)
 	movq best_base(%rip), %rdx
 	addq best_len(%rip), %rdx
@@ -39,12 +39,13 @@ vm_fill:			// %rdx = 2 MiB entry count
 	xorq %rax, %rax		// physical address cursor
 1:
 	movq %rdi, %r8		// pdpt[rcx] = this PD
-	orq $3, %r8
+	orq $7, %r8		// P | RW | US
 	movq %r8, (%r9,%rcx,8)
 	movl $512, %r10d	// entries in this PD
 2:
 	movq %rax, %r8
-	orq $0x83, %r8		// P | RW | PS (2 MiB)
+	orq $0x87, %r8		// P | RW | US | PS (2 MiB;
+				// US: ring-3 tasks, user.s)
 	movq %r8, (%rdi)
 	addq $8, %rdi
 	addq $0x200000, %rax

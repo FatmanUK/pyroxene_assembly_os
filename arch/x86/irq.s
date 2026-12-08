@@ -76,6 +76,8 @@ irq0_stub:
 	xorl %edx, %edx
 2:
 	movl %edx, cur
+	movl kstack(,%edx,4), %eax	// esp0 for ring-3
+	movl %eax, tss + 4		// re-entry
 	movl task_sp(,%edx,4), %esp
 1:
 	popa

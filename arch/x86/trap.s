@@ -64,6 +64,10 @@ idt_set:			// %ecx vector, %eax handler;
 	ret
 
 trap_init:
+	movl $idt, %edi		// zero the IDT (.bss is not
+	xorl %eax, %eax		// zeroed at load)
+	movl $128, %ecx
+	rep stosl
 	movl $vectab, %esi
 	xorl %ecx, %ecx
 1:
@@ -110,9 +114,10 @@ t_nl:	.asciz "\r\n"
 
 	.section .data
 	.balign 4
-idtr:	.word 48 * 8 - 1	// 32 exceptions + 16 IRQs
+idtr:	.word 64 * 8 - 1	// exceptions, IRQs, syscall
 	.long idt
 
 	.section .bss
+	.global idt
 	.balign 8
-idt:	.skip 48 * 8
+idt:	.skip 64 * 8

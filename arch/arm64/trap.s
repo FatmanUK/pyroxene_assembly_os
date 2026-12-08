@@ -29,6 +29,13 @@ trap_common:
 	wfe
 	b 1b
 
+el0_sync:			// EL0 sync: SVC -> syscall,
+	mrs x9, esr_el1		// anything else -> dump
+	lsr x9, x9, #26
+	cmp x9, #0x15		// EC 0x15: SVC from AArch64
+	b.eq sys_call
+	b trap_common
+
 // One 128-byte vector slot branching to \h.
 .macro VENT h
 	.balign 128
@@ -45,8 +52,8 @@ vectors:
 	VENT irq_handler	// 0x280 irq (the live one:
 	VENT trap_common	// 0x300  SPSel=1 throughout)
 	VENT trap_common	// 0x380 serror
-	VENT trap_common	// 0x400 sync, lower EL, a64
-	VENT trap_common	// 0x480 irq
+	VENT el0_sync		// 0x400 sync, lower EL, a64
+	VENT irq_handler	// 0x480 irq
 	VENT trap_common	// 0x500 fiq
 	VENT trap_common	// 0x580 serror
 	VENT trap_common	// 0x600 sync, lower EL, a32

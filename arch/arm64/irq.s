@@ -34,7 +34,8 @@ irq_init:
 	ret
 
 // Full 272-byte frame (34 quads, 16-aligned): x0-x30 at
-// 0..240, ELR_EL1 at 248, SPSR_EL1 at 256 — switchable.
+// 0..240, ELR_EL1 at 248, SPSR_EL1 at 256, SP_EL0 at 264
+// — switchable, EL0 tasks included.
 irq_handler:
 	sub sp, sp, #272
 	stp x0, x1, [sp]
@@ -56,10 +57,14 @@ irq_handler:
 	mrs x0, elr_el1
 	mrs x1, spsr_el1
 	stp x0, x1, [sp, #248]
+	mrs x0, sp_el0		// EL0 tasks: user stack
+	str x0, [sp, #264]
 	bl irq_body
 	ldp x0, x1, [sp, #248]
 	msr elr_el1, x0
 	msr spsr_el1, x1
+	ldr x0, [sp, #264]
+	msr sp_el0, x0
 	ldp x2, x3, [sp, #16]
 	ldp x4, x5, [sp, #32]
 	ldp x6, x7, [sp, #48]

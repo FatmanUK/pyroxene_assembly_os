@@ -23,7 +23,8 @@ vm_init:
 	xorl %eax, %eax		// physical address cursor
 1:
 	movl %eax, %edx
-	orl $0x83, %edx		// P | RW | PS (4 MiB)
+	orl $0x87, %edx		// P | RW | US | PS (4 MiB;
+				// US: ring-3 tasks, user.s)
 	movl %edx, (%edi)
 	addl $4, %edi
 	addl $0x400000, %eax

@@ -14,8 +14,8 @@ fail=0
 # Every boot must emit the banner plus each of these, in
 # any order; the TRAP line prints last and ends the poll.
 WANTS=("PYROXENE MEM" "PYROXENE VM OK" "REUSE OK" \
-	"PYROXENE TICK OK" "PYROXENE SCHED OK" "pyx>" \
-	"PYROXENE TRAP")
+	"PYROXENE TICK OK" "PYROXENE USER OK" \
+	"PYROXENE SCHED OK" "pyx>" "PYROXENE TRAP")
 
 # check NAME BANNER CMD... — feeds 'trap' to the shell on
 # stdin after boot (delayed: bytes sent before the x86

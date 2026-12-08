@@ -1,36 +1,50 @@
 // Pyroxene arm64 scheduler: preemptive round robin over
 // the generic-timer tick (switch path lives in irq.s).
-// Three slots: 0 = main (captured by the first preempting
-// tick), 1 and 2 = demo tasks on pmm_alloc'd stacks. A
-// seeded stack holds the 272-byte frame irq_handler
-// restores; only ELR (entry), SPSR (EL1h, IRQs on) and
-// x30 matter.
+// Three slots: 0 = main (EL1, captured by the first
+// preempting tick), 1 and 2 = EL0 demo tasks running the
+// shared loop user_init copied into the EL0 window; each
+// gets a pmm_alloc'd user stack (SP_EL0) and kernel stack
+// (where its 272-byte frame lives: ELR = loop, SPSR = 0 =
+// EL0t with IRQs on, x19 = counter selector, SP_EL0 at
+// offset 264). The tasks only mark their counters via
+// svc (wfi would trap at EL0).
 
 	.section .text
 	.global sched_init, sched_start, sched_check
 
 sched_init:
 	stp x29, x30, [sp, #-16]!
-	bl pmm_alloc
-	add x0, x0, #4096	// stack top
-	ldr x1, =task_a
+	stp x19, x20, [sp, #-16]!
+	bl pmm_alloc		// task A: user stack
+	add x19, x0, #4096
+	bl pmm_alloc		// task A: kernel stack
+	add x0, x0, #4096
+	mov x2, x19
+	mov x3, #0
 	bl seed
 	ldr x9, =task_sp
 	str x0, [x9, #8]
-	bl pmm_alloc
+	bl pmm_alloc		// task B: user stack
+	add x19, x0, #4096
+	bl pmm_alloc		// task B: kernel stack
 	add x0, x0, #4096
-	ldr x1, =task_b
+	mov x2, x19
+	mov x3, #1
 	bl seed
 	ldr x9, =task_sp
 	str x0, [x9, #16]
+	ldp x19, x20, [sp], #16
 	ldp x29, x30, [sp], #16
 	ret
 
-seed:				// x0 top, x1 entry -> x0 sp
-	sub x0, x0, #272
-	str x1, [x0, #248]	// ELR_EL1: task entry
-	mov x2, #0x305		// SPSR: EL1h, only D+A masked
-	str x2, [x0, #256]
+seed:				// x0 ktop, x2 user sp,
+	sub x0, x0, #272	// x3 mark arg -> x0 sp
+	ldr x9, =ucode
+	ldr x9, [x9]
+	str x9, [x0, #248]	// ELR_EL1: the EL0 loop copy
+	str xzr, [x0, #256]	// SPSR: EL0t, IRQs on
+	str x2, [x0, #264]	// SP_EL0
+	str x3, [x0, #152]	// x19: counter selector
 	str xzr, [x0, #240]	// x30
 	ret
 
@@ -39,24 +53,6 @@ sched_start:
 	mov w10, #1
 	str w10, [x9]
 	ret
-
-task_a:
-1:
-	ldr x9, =cnt_a
-	ldr x10, [x9]
-	add x10, x10, #1
-	str x10, [x9]
-	wfi
-	b 1b
-
-task_b:
-1:
-	ldr x9, =cnt_b
-	ldr x10, [x9]
-	add x10, x10, #1
-	str x10, [x9]
-	wfi
-	b 1b
 
 sched_check:			// 20 ticks, both tasks ran?
 	stp x29, x30, [sp, #-16]!
@@ -87,7 +83,7 @@ sched_check:			// 20 ticks, both tasks ran?
 s_ok:	.asciz "PYROXENE SCHED OK\r\n"
 
 	.section .data
-	.global sched_on, cur, task_sp
+	.global sched_on, cur, task_sp, cnt_a, cnt_b
 	.balign 8
 sched_on:
 	.long 0

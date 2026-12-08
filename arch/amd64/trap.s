@@ -59,7 +59,8 @@ idt_set:			// %ecx vector, %rax handler;
 	leaq idt(%rip), %rdi
 	addq %rdx, %rdi
 	movw %ax, (%rdi)	// offset 15:0
-	movw $0x18, 2(%rdi)	// 64-bit code selector
+	movw $0x08, 2(%rdi)	// 64-bit code selector
+				// (kernel GDT from user.s)
 	movw $0x8e00, 4(%rdi)	// P, DPL0, intr gate, IST=0
 	shrq $16, %rax
 	movw %ax, 6(%rdi)	// offset 31:16
@@ -69,6 +70,10 @@ idt_set:			// %ecx vector, %rax handler;
 	ret
 
 trap_init:
+	leaq idt(%rip), %rdi	// zero the IDT (.bss is not
+	xorl %eax, %eax		// zeroed at load)
+	movl $128, %ecx
+	rep stosq
 	leaq vectab(%rip), %rsi
 	xorl %ecx, %ecx
 1:
@@ -115,9 +120,10 @@ t_nl:	.asciz "\r\n"
 
 	.section .data
 	.balign 8
-idtr:	.word 48 * 16 - 1	// 32 exceptions + 16 IRQs
+idtr:	.word 64 * 16 - 1	// exceptions, IRQs, syscall
 	.quad idt
 
 	.section .bss
+	.global idt
 	.balign 16
-idt:	.skip 48 * 16
+idt:	.skip 64 * 16

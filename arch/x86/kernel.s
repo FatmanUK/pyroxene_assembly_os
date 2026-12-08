@@ -8,7 +8,9 @@
 
 _start:
 	call con_init
+	call user_init		// kernel GDT + TSS first
 	call trap_init
+	call sys_init		// int 0x30 gate, DPL3
 	movl $banner, %esi
 	call con_puts
 	call mem_init
