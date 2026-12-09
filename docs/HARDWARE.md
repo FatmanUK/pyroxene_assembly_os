@@ -101,13 +101,13 @@ The serial console is the only output and the only input.
 | Assumption | Where | Hardware reality |
 |---|---|---|
 | PL011 at 0x09000000, 24 MHz | `arch/arm64/console.s` | DONE (M23): read from the DTB, divisor computed |
-| GICv2 at 0x08000000/0x08010000 | `arch/arm64/irq.s` | DONE (M24): read from the DTB; a GICv3-only board still needs system-register GICC code |
+| GICv2 at 0x08000000/0x08010000 | `arch/arm64/irq.s` | DONE (M24): read from the DTB; DONE (M27): GICv3-only boards use the system-register CPU interface, chosen by the DTB at runtime |
 | PSCI on the HVC conduit | `arch/arm64/smp.s` | DONE (M24): conduit from DTB `/psci` "method" (hvc or smc) |
 | RAM base 0x40000000, kernel at +0x80000 | `arch/kernel.ld`, Makefile | board-specific KBASE |
 | LAPIC at 0xfee00000, PIT present | `arch/amd64/irq.s` | standard on PCs; PIT may be absent on very new boards (use another calibration source) |
 | pc E820 shape, GiB-3 PCI hole RAM-free | `arch/amd64/vm.s` | real holes differ; the map trusts E820, only the hole PDE is hardcoded |
 | INIT/SIPI trampoline at 0x7000, mailbox 0x6f00 | `arch/amd64/{smp,tramp}.s` | standard MP startup; verify low RAM is actually free |
-| `-smp 4` and tick-based AP wait timeouts | `arch/*/smp.s` | counts degrade gracefully, but SMP x<n> lines will differ |
+| `-smp 4` and tick-based AP wait timeouts | `arch/*/smp.s` | DONE (M28): the CPU list is discovered (ACPI MADT / DTB `/cpus`) and `PYROXENE CPUS <n>` prints it; at most 3 secondaries are woken (3 idle slots), and the tick-based wait timeouts still deserve a first-boot eye |
 | 33-sector raw disk read, CHS | boot sectors | may need LBA (section 1) |
 | TCG lacks PCID/INVPCID | commit history (M19) | real amd64 has both: PCID is pooled hardware work |
 
@@ -116,19 +116,24 @@ The serial console is the only output and the only input.
 1. Power-cycle via the KVM, capture serial from reset.
 2. Expect, in order, the same checklist smoke asserts:
    banner (`PYROXENE <ARCH> BOOT OK`), the `DTB UART`/
-   `DTB GIC` lines with the board's real values (arm64),
-   `MEM` map lines,
+   `DTB GIC` lines with the board's real values (arm64 —
+   the GIC line's ` r=` field means the GICv3 sysreg path,
+   ` c=` means v2), `CPUS <n>` with the board's real count
+   (capped at 1+3), `MEM` map lines,
    `TLB PGE/ASID OK`, `VM OK`, `PMM ... REUSE OK`,
    `TICK OK`, `SMP x<n> OK`, `USER OK`, `ISOL OK`,
    `SCHED OK`, `MP x<n> OK`, `SHOOT OK` (amd64),
-   `REAP OK`, `RESPAWN OK`, `EXIT OK`,
+   `REAP OK`, `RESPAWN OK`, `EXIT OK`, `SLEEP OK`,
    then the `pyx>` prompt.
 3. At the prompt, drive the property tests by hand (what
    `prove.sh` feeds): `ticks` twice (monotonic), `poke` /
    `peek` roundtrip in free memory, `peek` of the kernel's
-   first text bytes, `peek f0000000` (amd64) for the
-   exact #PF dump, and finally `trap` for the deliberate
-   breakpoint dump.
+   first text bytes, `ps` (slot states + counters), then
+   the task lifecycle — `kill 1` (expect `PYROXENE KILLED
+   1`), `spawn 0` (expect `PYROXENE SPAWNED 1`), `ps`
+   again showing slot 1 running and its counter moving —
+   `peek f0000000` (amd64) for the exact #PF dump, and
+   finally `trap` for the deliberate breakpoint dump.
 4. Any missing line: the feature list above names the file
    that owns it; section 3 names the assumption most
    likely broken.

@@ -8,15 +8,46 @@ real hardware via IP-KVM.
 
 Next milestone to be decided (candidate pool: amd64 PCID
 when real hardware arrives — QEMU TCG has no PCID/INVPCID;
-the GICv3 system-register CPU interface for boards without
-GICv2 compatibility; board bring-up when the IP-KVM rig
-lands — docs/HARDWARE.md is the checklist; grow
-`make prove` with every feature).
+board bring-up when the IP-KVM rig lands —
+docs/HARDWARE.md is the checklist; grow `make prove` with
+every feature. GICv3 left the pool in M27).
 
 ## 2. State of Play
 
 Scaffold landed and smoke-tested (2026-12-07):
 
+- Milestones 27-31 (2026-12-09): GICv3 system-register CPU
+  interface — the DTB picks v2/v3 at runtime ("arm,gic-v3"
+  reg = GICD + GICR at +16; per-CPU redistributor frames
+  0x20000 apart, SGI page +0x10000), GICR_WAKER handshake,
+  and the hard-won trap: SGIs/PPIs default to Group 0,
+  invisible to IGRPEN1/IAR1 — GICR_IGROUPR0 = -1 before
+  the enables or the boot hangs tickless; ICC sysregs via
+  explicit S3 encodings; the GIC proof line names the path
+  (" r=" v3 / " c=" v2) and prove boots gic-version=3.
+  CPU discovery — amd64 ACPI MADT (UEFI passes the RSDP in
+  a 0x5ff0 hand-off slot the BIOS sector zeroes; BIOS path
+  scans EBDA + 0xe0000; XSDT high-RAM lesson: vm_init now
+  maps to ram_end, the highest usable end, because ACPI
+  reclaim holes sit BETWEEN usable regions) and arm64 DTB
+  /cpus (device_type = "cpu", reg width from property
+  length); both wake the discovered list, cap 3
+  secondaries, assert PYROXENE CPUS <n> at -smp 1/2/4.
+  sleep syscall (nr 4, gate/svc only like exit) — LAZY:
+  the handler stores twake/wantw and the task parks at its
+  next tick as WAITING(4); the pick scan promotes expired
+  sleepers in place under slock; task B marks then
+  sleep(20)s, sleep_check asserts PYROXENE SLEEP OK in
+  BASE. Shell task control — ctab (word, handler) dispatch
+  replaced the if-chain; ps (slot states + counters), kill
+  <slot> (READY/WAITING -> ZOMBIE under slock, bounded
+  one-tick retry, then the slot-indexed reap_free, which
+  took the slot argument this milestone), spawn <sel>
+  (mktask + uloop into the first FREE 1-3 slot); prove
+  drives kill 1 -> KILLED 1, spawn 0 -> SPAWNED 1, 24
+  checks. Design decisions now live in docs/DECISIONS.md
+  and the session handoff prompt in docs/HANDOFF.md, both
+  kept current by standing order.
 - Milestones 22-26 (2026-12-08): dropped 32-bit x86 —
   nothing modern is 32-bit-only, no 32-bit UEFI path, and
   it tripled per-milestone work; two targets, four boots.
@@ -233,26 +264,43 @@ Scaffold landed and smoke-tested (2026-12-07):
   `arch/amd64/irq.s`.
 - The shared dying tail (fault AND exit syscall): `udie`
   in `arch/<arch>/user.s`.
+- GICv3 bring-up (WAKER handshake, IGROUPR0, sysreg
+  ack/EOI): `gic3_init`/`irq_body` in `arch/arm64/irq.s`.
+- RSDP find (hand-off slot, EBDA + BIOS-area scan) and
+  MADT walk: `arch/amd64/acpi.s`; config-table GUID
+  lookup: `arch/amd64/uefi.s`.
+- DTB CPU enumeration (device_type match, reg width from
+  length): `fdt_cpus` in `arch/arm64/fdt.s`.
+- Lazy sleep + WAITING promotion under one lock:
+  `sys_sleep` in `arch/<arch>/user.s`, the wantw consume
+  and `pick_scan` promotion in `arch/<arch>/sched.s`.
+- Slot-indexed reap_free shared by reaper and kill:
+  `arch/<arch>/sched.s`.
+- Shell command table dispatch + kill/spawn:
+  `arch/<arch>/shell.s` (ctab; kill_wait's bounded
+  READY/WAITING -> ZOMBIE flip).
 
 ## 5. Tested & Passing Status Confirmation
 
-`make smoke` on 2026-12-08 (milestone 26): PASS amd64,
+`make smoke` on 2026-12-09 (milestone 30): PASS amd64,
 arm64, uefi-amd64, uefi-arm64 — each asserts banner, MEM
 map, TLB PGE/ASID OK (tagged-TLB config proven by
 readback), the DTB UART and GIC lines with the exact virt
-values (arm64), VM OK, REUSE OK, TICK OK,
-USER OK (both syscall paths on amd64), ISOL OK
-(contained user fault from the probe task), SCHED OK,
-SMP x4 OK and MP x4 OK,
+values (arm64), CPUS 4 (discovered, not assumed), VM OK,
+REUSE OK, TICK OK, USER OK (both syscall paths on amd64),
+ISOL OK (contained user fault from the probe task),
+SCHED OK, SMP x4 OK and MP x4 OK,
 SHOOT OK (amd64: every CPU acked the shootdown IPI),
 REAP OK (the dead probe's pages all back, by pmm_used
 accounting), RESPAWN OK (a new task on the recycled pages
 and ASID marks), EXIT OK (that task died by exit(3) and
-reaped clean again), the `pyx>` prompt, and the TRAP dump
-driven over stdin. `make prove` on the same date: 19/19
-(static proofs, 512M/3G/6G matrix with the per-arch TLB,
-DTB and SHOOT lines, -smp 1 degradation to SMP/MP x1, UEFI
-at 3G and 6G,
-ticks monotonicity, poke/peek roundtrips low and at 5 GiB,
-kernel text readback, exact #PF / translation-fault /
-breakpoint dumps).
+reaped clean again), SLEEP OK (task B seen parked
+WAITING), the `pyx>` prompt, and the TRAP dump driven over
+stdin. `make prove` on the same date: 24/24 (static
+proofs, 512M/3G/6G matrix with the per-arch TLB, DTB,
+SHOOT and CPUS lines, gic-version=3 full boot on the v3
+line, -smp 1/2 degradation to SMP/MP x1/x2 with CPUS 1/2,
+UEFI at 3G and 6G, ticks monotonicity, poke/peek
+roundtrips low and at 5 GiB, kernel text readback, the
+kill/spawn lifecycle (KILLED 1, SPAWNED 1 into the freed
+slot), exact #PF / translation-fault / breakpoint dumps).

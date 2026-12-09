@@ -41,9 +41,10 @@ in QEMU until real hardware (IP-KVM) is available.
   both UEFI), assert the full feature list per boot
 - `make prove` — proving harness (`scripts/prove.sh`):
   static artifact/style proofs, a RAM/CPU boot matrix
-  (512M/3G/6G, -smp 1 degradation), shell-driven property
-  tests (incl. a >4 GiB poke/peek roundtrip), exact-fault
-  negative tests — 19 checks
+  (512M/3G/6G; -smp 1/2 and gic-version=3 runs),
+  shell-driven property tests (incl. a >4 GiB poke/peek
+  roundtrip and a kill/spawn lifecycle), exact-fault
+  negative tests — 24 checks
 
 Toolchain: clang/lld 18 (integrated assembler),
 llvm-objcopy, qemu-system-{x86_64,aarch64} 8.2,
@@ -181,8 +182,9 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   GPRs + iretq frame, arm64 272-byte x0-x30+ELR+SPSR+
   SP_EL0 frame) and every CPU runs sched_pick over ONE
   global table: 7 slots (main, 3 user tasks, 3 AP idles),
-  FREE/READY/RUNNING/ZOMBIE states, one spinlock. New
-  tasks are seeded stacks shaped exactly like that frame.
+  FREE/READY/RUNNING/ZOMBIE/WAITING states, one spinlock.
+  New tasks are seeded stacks shaped exactly like that
+  frame.
   Exception entry masks IRQs on that CPU only; the trap
   dump halts one CPU. A ZOMBIE is neither picked (the
   scan wants READY) nor saved (sched_exit skips the
@@ -217,8 +219,29 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   exit(3) is gate-only: a fast-path death would abandon
   the stub with GS still swapped (swapgs restore first
   would be needed), so syscall_entry never dispatches 3.
-- Shell: polled RX; `peek`/`poke` take hex; `trap` ends
-  the session by design.
+- Shell: polled RX; `peek`/`poke`/`kill`/`spawn` take
+  hex; `trap` ends the session by design. Dispatch walks
+  ctab ((word, handler) pairs; word_is leaves the
+  argument cursor). `kill` flips only READY/WAITING to
+  ZOMBIE under slock with a bounded one-tick retry for a
+  RUNNING target, then flushes (tlb_shoot / the ASID
+  tlbi inside reap_free) and frees; `spawn` reuses
+  mktask + uloop in the first FREE slot of 1-3. Shell =
+  BSP main thread, so the pmm single-caller contract
+  holds. The first spawn print spelled its digit as 'P':
+  trap (6) again — con_puts clobbers %rbx.
+- sleep (syscall 4, gate/svc only like exit) is LAZY:
+  the handler stores ticks+n (twake) + a park-me flag
+  (wantw) for cur[cpu] and returns; the task parks at
+  its NEXT tick — only the tick path builds a switchable
+  frame. sched_pick's save consumes wantw (-> WAITING);
+  the shared pick scan promotes an expired WAITING slot
+  to READY in place under slock. Termination: main, task
+  A and the idles never sleep nor die, so a READY slot
+  always exists. mktask clears the slot's wantw so no
+  stale flag rides onto a respawned rider. sleep_check
+  polls state[2]==WAITING -> PYROXENE SLEEP OK (task B
+  runs mark-then-sleep(20)).
 - llvm-objcopy -O binary does not materialise trailing
   .bss: anything in .bss (IDT, stacks) is NOT zeroed at
   load — initialise it at runtime before use. Zero-init
@@ -278,6 +301,39 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   be WB-cached), kernel-only. SVR spurious vector reuses
   the 0x2f sink gate. Timer calibrated against a polled
   one-shot PIT; both PICs remapped then fully masked.
+- GICv3 (M27): the DTB picks v2 or v3 at runtime
+  ("arm,gic-v3": reg = GICD base, then GICR base at +16).
+  THE TRAP: GICv3 SGIs/PPIs default to Group 0, which
+  ICC_IGRPEN1/ICC_IAR1 never see — write -1 to
+  GICR_IGROUPR0 (SGI frame +0x80) BEFORE the enables or
+  the boot hangs tickless. Redistributor frames are
+  0x20000 apart per CPU (SGI page at +0x10000); wake the
+  core via GICR_WAKER (+0x14): clear ProcessorSleep bit1,
+  wait ChildrenAsleep bit2 clear. GICD_CTLR = 0x12
+  (ARE|EnableGrp1, single security state). ICC sysregs
+  need explicit S3 encodings under clang 18 (no GIC arch
+  feature): SRE S3_0_C12_C12_5, PMR S3_0_C4_C6_0,
+  IGRPEN1 S3_0_C12_C12_7, IAR1 S3_0_C12_C12_0, EOIR1
+  S3_0_C12_C12_1. The proof line names the path (" r="
+  v3 / " c=" v2) so assertions prove WHICH ran.
+- CPU discovery (M28): amd64 walks the ACPI MADT — the
+  UEFI loader stores the RSDP (config-table ACPI 2.0
+  GUID) in a hand-off slot at 0x5ff0 that the BIOS boot
+  sector zeroes; the BIOS path scans the EBDA (word at
+  0x40e << 4, first KiB) then 0xe0000-0xfffff in 16-byte
+  steps for "RSD PTR " + v1 checksum. XSDT (rev>=2,
+  8-byte entries) else RSDT (4-byte) -> "APIC" -> type-0
+  entries from +44 with enabled bit0, APIC id at +3.
+  arm64 walks every DTB node with device_type = "cpu"
+  (robust match; /cpus #address-cells varies) and infers
+  the reg (MPIDR) width from the property LENGTH (u32 vs
+  u64). Both cap at 8 recorded ids and wake at most 3
+  secondaries (3 idle slots); "PYROXENE CPUS <n>" is
+  asserted per -smp count. Discovery lesson: the XSDT
+  lives in an ACPI-reclaim hole BETWEEN usable E820
+  regions, so vm_init must map to ram_end (the highest
+  usable end), not to the largest region's end — at
+  some RAM sizes the old map faulted exactly there.
 - arm64 PL011 base and UARTCLK come from the DTB (M23:
   fdt.s fills uart_base/uart_clk before con_init; QEMU
   virt defaults preset in .data keep DTB-less ELF debug

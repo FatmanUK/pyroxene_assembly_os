@@ -18,12 +18,15 @@ the smoke test on every run:
 - **Memory discovery**: E820 in real mode (amd64, and
   synthesized from the UEFI memory map on that path); DTB
   walk (arm64).
-- **DTB-driven hardware discovery** (arm64): the PL011
-  base and clock (the console computes its own divisor),
-  the GICv2 distributor/CPU-interface bases, and the PSCI
-  conduit (hvc/smc) all come from the device tree, with
-  QEMU virt defaults as the fallback — the discovered
-  values are printed and asserted on every boot.
+- **Hardware discovery**: on arm64 the PL011 base and
+  clock (the console computes its own divisor), the GIC
+  bases **and version** (v2 or the v3 system-register CPU
+  interface), the PSCI conduit (hvc/smc) and the CPU list
+  all come from the device tree, with QEMU virt defaults
+  as the fallback — the discovered values are printed and
+  asserted on every boot. On amd64 the CPU list comes
+  from the ACPI MADT (RSDP via the UEFI config table or
+  the BIOS-era EBDA/0xe0000 scan).
 - **Virtual memory**: full-RAM identity map — amd64 2 MiB
   pages up to 64 GiB (RAM above 4 GiB
   included; the PCI hole stays unmapped), arm64 1 GiB
@@ -49,21 +52,29 @@ the smoke test on every run:
   time (`EXIT OK`).
 - **Physical allocator**: bitmap with alloc/free.
 - **Interrupts & time**: LAPIC timer (amd64, PICs
-  fully masked), GICv2 + EL1 generic timer (arm64).
+  fully masked); GICv2 or GICv3 — chosen by the DTB at
+  runtime — + EL1 generic timer (arm64).
 - **Exceptions**: runtime-filled IDTs / VBAR_EL1 table with
   a dump-and-halt trap handler (kernel faults only).
 - **Scheduler**: preemptive round robin on every CPU — one
   spinlocked slot table, tasks migrate across CPUs
-  (`MP x4 OK` proves user code ran on all of them).
+  (`MP x4 OK` proves user code ran on all of them). Tasks
+  can sleep: a WAITING slot parks until its wake tick and
+  is promoted back in place (`SLEEP OK`).
 - **User mode**: the demo tasks run at ring 3 / EL0 and can
   only advance via syscalls — `int $0x30` / `svc #0`, plus
   the amd64 `syscall`/`sysret` fast path (both exercised
   every boot).
-- **SMP**: 4 CPUs — INIT/SIPI trampoline (amd64), PSCI
-  CPU_ON (arm64); secondaries take their own timers and
-  schedule.
+- **SMP**: the discovered CPUs — MADT (amd64, INIT/SIPI
+  trampoline) or DTB `/cpus` (arm64, PSCI CPU_ON) — are
+  woken, up to 3 secondaries; `CPUS <n>` is asserted at
+  every -smp count and secondaries take their own timers
+  and schedule.
 - **Shell**: polled serial monitor (`help ticks mem peek
-  poke trap`).
+  poke ps kill spawn trap`) with task control — `kill`
+  reaps a running task through the same freeing path as
+  the boot-time reaper, `spawn` builds a new one into the
+  freed slot (`KILLED`/`SPAWNED`, proven by the harness).
 
 ## Build & run
 
@@ -118,8 +129,9 @@ assumption by file) for when the IP-KVM rig arrives.
   register conventions are documented at the top of each
   `console.s`.
 - Syscall ABI: number in `%rax`/`x8`, argument in
-  `%rdi`/`x0`; 1 = getticks, 2 = mark(n), 3 = exit (gate/
-  svc only — never the amd64 fast path).
+  `%rdi`/`x0`; 1 = getticks, 2 = mark(n), 3 = exit,
+  4 = sleep(n ticks) (3 and 4 gate/svc only — state-
+  changing syscalls never use the amd64 fast path).
 - Every milestone lands as one GPG-signed commit whose
   message records what was *found*, with the smoke test
   green across all four boots.
