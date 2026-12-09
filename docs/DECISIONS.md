@@ -1,0 +1,156 @@
+# Design decisions
+
+The deliberate choices and why they were made, in rough
+chronological order. Traps and lessons stay in
+`CLAUDE.md`; this file records *decisions* — things that
+could have gone another way and the reasoning that picked
+this way. Append to it whenever a new decision is made.
+
+## Toolchain & source tree
+
+- **Unified GAS source tree, clang integrated assembler
+  + ld.lld.** NASM was dropped: it is x86-only and cannot
+  target ARM64; one assembler syntax across both arches
+  keeps shared idioms recognisable. Real-mode code uses
+  `.code16` (lld 18 handles the R_386_16 relocations).
+- **32-bit x86 dropped (M22).** Unreachable on modern
+  hardware and it tripled the work; amd64 + arm64 only.
+- **One pair of shared linker scripts** (`arch/boot.ld`,
+  `arch/kernel.ld` with `--defsym KBASE=`) rather than
+  per-arch scripts: layout rules live in one place.
+- **Kernels are ELF, flattened with llvm-objcopy for the
+  BIOS path.** arm64 stays ELF for QEMU `-kernel` debug
+  boots; the shipped arm64 kernel.bin carries a Linux
+  Image header (and later dual Image+PE) so QEMU/U-Boot
+  load the flat binary at the right offset.
+- **UEFI PE headers are hand-written assembler data.**
+  llvm-objcopy cannot emit PE; MZ/PE32+ as `.hword`/
+  `.long` data with sizes from linker-script symbols is
+  smaller and fully controlled. One RWX section with
+  File/SectionAlignment 8 satisfies OVMF and AAVMF.
+
+## Memory
+
+- **E820 as the one memory-map format.** BIOS boot
+  sectors collect it in real mode to a fixed buffer
+  (count 0x4000, entries 0x4008); the UEFI loader
+  *translates* its map into the same buffer (e820_fill,
+  merging adjacent same-type regions, cap 256) so the
+  kernel has a single discovery path.
+- **pmm is a bitmap allocator with a single-caller
+  contract**: only the BSP main thread (init, reap,
+  respawn, shell) allocates/frees, so `pmm_used` needs no
+  lock and doubles as the reap accounting proof.
+- **amd64 identity map covers 0..ram_end** (highest
+  usable region's end, 64 GiB cap), not just the largest
+  region: ACPI tables sit in reclaim holes *between*
+  usable regions (M28 lesson promoted to policy).
+- **GiB 3 (0xc0000000-0xffffffff) gets no RAM blocks** —
+  it is the pc machine's PCI/MMIO hole; WB-mapping flash/
+  IOAPIC is a latent bug. Only the uncached LAPIC PDE
+  lives in that PD.
+
+## Address spaces & TLB
+
+- **Per-task tables by copy-on-walk with an address
+  ownership test**: kernel tables live in .bss below
+  `pstart`, task tables are pmm pages at or above it —
+  no bookkeeping structures at all. U/S (and arm64
+  AP[1]) is effectively ANDed across levels, so user
+  bits go only on the task's own path and a copied
+  kernel level stays protected for free.
+- **arm64 user code pages are EL0-RO+exec (AP 0b11)**,
+  dodging the VMSAv8 EL0-writable ⇒ EL1-PXN rule
+  entirely rather than managing PXN bits.
+- **TLB tagging: arm64 ASID = scheduler slot index**
+  (8-bit, TCR A1=0, nG on user leaves and task-table
+  fills — no flush on switch). **amd64 uses CR4.PGE
+  instead of PCID**: QEMU 8.2 TCG supports neither PCID
+  nor INVPCID, so PCID is pooled as hardware-only work.
+  The global-bit policy: globals exist only below
+  `pstart` (rounded UP to the arch block size) so no VA a
+  task may map user-visible is ever covered by a global
+  entry.
+- **amd64 cross-CPU invalidation is a fixed-vector IPI
+  (0x21, all-excluding-self) with a bounded IRQs-on ack
+  wait** (M25): simple, provable, and sufficient at this
+  scale; no per-CPU queues.
+
+## Tasking
+
+- **Per-task state is ONE saved SP.** The tick handler
+  saves a full frame on the task's kernel stack and
+  `sched_pick` runs over one global 7-slot table
+  (main, 3 user tasks, 3 AP idles) under one spinlock.
+  New tasks are seeded stacks shaped exactly like the
+  tick frame — one resume path for everything.
+- **The old slot stays locked until the picking CPU is
+  off its stack** (amd64 unlocks after the rsp switch in
+  the stub; the arm64 pick is stack-free).
+- **One shared death path (`udie`)**: user faults and
+  exit(3) both run sched_exit then jump into the irq
+  stub's exported resume tail. Never free the kstack you
+  are executing on — a later reaper phase does it.
+- **exit is gate/svc-only** on amd64: dying on the
+  syscall/sysret fast path would leave GS swapped, so
+  `syscall_entry` simply has no nr 3. Recorded as policy:
+  syscalls that end or park the task go through the gate.
+- **Reaper accounting as the proof**: reap_free returns
+  whether `pmm_used` is back at the pre-task baseline;
+  the boot proves the full lifecycle twice (fault death →
+  REAP OK, voluntary exit of the respawned task →
+  EXIT OK), and the respawn recycles pages AND ASID/tag —
+  the functional proof of the flush semantics.
+
+## Interrupts & discovery
+
+- **Runtime GICv2/GICv3 branch chosen by the DTB** (M27),
+  not a build-time option: one kernel binary boots both.
+  ICC sysregs use explicit S3 encodings so no `-march`
+  feature flags are needed. The proof line names which
+  path ran (" r=" vs " c=") so assertions prove the path,
+  not just survival.
+- **Discovery variables live in .data with QEMU virt
+  defaults preset**: a DTB-less ELF debug boot and any
+  failed walk still produce a bootable configuration;
+  secondaries read the variables after their MMU replay
+  (cacheable, so exclusives and plain loads are safe).
+- **CPU discovery (M28)**: arm64 walks every DTB node
+  with `device_type = "cpu"` (reg width inferred from
+  property length); amd64 walks the ACPI MADT — the UEFI
+  loader passes the RSDP via a fixed hand-off slot
+  (0x5ff0, mirroring the E820 buffer idea), the BIOS path
+  zeroes the slot and the kernel scans EBDA + 0xe0000.
+  Both cap at 8 recorded IDs and 3 woken secondaries (the
+  scheduler has exactly 3 idle slots).
+
+## M29+ (recorded as designed)
+
+- **sleep(n) is LAZY**: the handler only stores
+  `ticks+n` and a want-wait flag; the task parks at its
+  NEXT tick, because only the tick path builds a
+  switchable frame. sleep(n) = "park ~n ticks", good to
+  one tick. WAITING slots are promoted back to READY in
+  place by the pick scan (under slock). Termination
+  holds: main and the idles never sleep.
+- **sleep is gate/svc-only too**, although it would be
+  safe on the fast path: uloop already proves the fast
+  path, and one dispatch rule ("state-changing syscalls
+  use the gate") is simpler than two.
+
+## Testing philosophy
+
+- **Every feature lands with a proof line** ("PYROXENE
+  <THING> OK") asserted by smoke (4 boots: BIOS amd64,
+  Image arm64, both UEFI) and prove (RAM/CPU matrix,
+  property tests, exact-fault negative tests).
+- **Gates run the scripts separately with REAL exit
+  codes** echoed — piping prove through grep masks its
+  exit code (M24 incident). Checkers compare the fail
+  counter before/after so a PASS cannot print over a
+  failed assertion.
+- **Feeders are prompt-triggered, never sleep-timed**
+  (firmware adds seconds; early bytes die in the FIFO
+  clear), and their greps are anchored to full line
+  prefixes ("PYROXENE PMM") since new proof lines can
+  shadow bare field matches.

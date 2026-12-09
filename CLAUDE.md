@@ -15,6 +15,15 @@ in QEMU until real hardware (IP-KVM) is available.
 - Keep `README.md` up to date: every milestone's records
   step checks it still describes the feature set, build
   targets and conventions.
+- Keep `docs/HANDOFF.md` current at every milestone
+  commit (last commit, gate status, remaining plan work)
+  so the user can hand off to a fresh session at any
+  point. Remind the user to hand off when a plan
+  completes or the session runs long.
+- Record every design decision (a choice that could have
+  gone another way, plus the reasoning) in
+  `docs/DECISIONS.md` as it is made; traps and lessons
+  stay here.
 - Commits are GPG-signed with the agent key, passed
   per-commit (`--gpg-sign=D6BC665B6A4A9F4314AA474B91D1F5FFE7745FB4`).
   Never push unless directly asked.
