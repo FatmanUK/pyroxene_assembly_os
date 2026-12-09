@@ -1,8 +1,12 @@
 // Pyroxene amd64 serial monitor shell. Polled RX, echo,
 // CR ends the line, DEL/BS edits. Commands: help, ticks,
-// mem, peek <hex>, poke <hex> <hex>, trap. trap raises
-// the deliberate breakpoint (dump-and-halt), which is
-// also the smoke test's exit path. Never returns.
+// mem, peek <hex>, poke <hex> <hex>, ps, kill <slot>,
+// spawn <sel>, trap. trap raises the deliberate
+// breakpoint (dump-and-halt), which is also the smoke
+// test's exit path. Never returns. Dispatch walks ctab
+// ((word, handler) pairs); word_is leaves %rsi on the
+// arguments. The shell runs on the BSP main thread, so
+// spawn/kill keep the pmm single-caller contract.
 
 	.code64
 	.section .text
@@ -106,30 +110,19 @@ parse_hex:			// %rsi -> %rax value, %rsi on
 do_cmd:
 	cmpb $0, buf(%rip)
 	je 9f
-	leaq c_help(%rip), %rax
+	leaq ctab(%rip), %rbp
+1:
+	movq (%rbp), %rax	// next command word
+	testq %rax, %rax
+	jz 2f
 	call word_is
 	testb %al, %al
-	jnz cmd_help
-	leaq c_ticks(%rip), %rax
-	call word_is
-	testb %al, %al
-	jnz cmd_ticks
-	leaq c_mem(%rip), %rax
-	call word_is
-	testb %al, %al
-	jnz mem_init		// tail call: reprint the map
-	leaq c_peek(%rip), %rax
-	call word_is
-	testb %al, %al
-	jnz cmd_peek
-	leaq c_poke(%rip), %rax
-	call word_is
-	testb %al, %al
-	jnz cmd_poke
-	leaq c_trap(%rip), %rax
-	call word_is
-	testb %al, %al
-	jnz cmd_trap
+	jnz 3f
+	addq $16, %rbp
+	jmp 1b
+3:
+	jmp *8(%rbp)		// tail: %rsi = arguments
+2:
 	leaq e_what(%rip), %rsi
 	call con_puts
 9:
@@ -166,6 +159,128 @@ cmd_trap:
 	int3			// deliberate: dump and halt
 	ret
 
+cmd_ps:			// slot + state digit per line,
+	pushq %rbp	// then the mark counters
+	xorl %ebp, %ebp
+1:
+	leal '0'(%rbp), %ebx
+	call con_putc
+	movb $' ', %bl
+	call con_putc
+	leaq state(%rip), %rax
+	movl (%rax,%rbp,4), %eax
+	leal '0'(%rax), %ebx
+	call con_putc
+	leaq crlf(%rip), %rsi
+	call con_puts
+	incl %ebp
+	cmpl $7, %ebp
+	jb 1b
+	popq %rbp
+	jmp ps_cnts
+
+ps_cnts:		// the a/b/c mark counters
+	leaq s_ca(%rip), %rsi
+	call con_puts
+	movl cnt_a(%rip), %eax
+	call con_puthex
+	leaq s_cb(%rip), %rsi
+	call con_puts
+	movl cnt_b(%rip), %eax
+	call con_puthex
+	leaq s_cc(%rip), %rsi
+	call con_puts
+	movl cnt_c(%rip), %eax
+	call con_puthex
+	leaq crlf(%rip), %rsi
+	jmp con_puts
+
+cmd_kill:		// kill <slot> (1-3): bounded wait —
+	call parse_hex	// a RUNNING target is off-CPU
+	cmpq $1, %rax	// within one tick
+	jb 9f
+	cmpq $3, %rax
+	ja 9f
+	pushq %rbp
+	movq %rax, %rbp
+	movl ticks(%rip), %edx
+	addl $100, %edx
+1:
+	cli
+	call slot_lock
+	leaq state(%rip), %rax
+	movl (%rax,%rbp,4), %ecx
+	cmpl $1, %ecx		// READY or WAITING: nobody
+	je 2f			// is on its frame
+	cmpl $4, %ecx
+	je 2f
+	movl $0, slock(%rip)
+	sti
+	hlt
+	cmpl %edx, ticks(%rip)
+	jb 1b
+	popq %rbp		// FREE or stuck: refused
+9:
+	leaq e_what(%rip), %rsi
+	jmp con_puts
+2:
+	movl $3, (%rax,%rbp,4)	// ZOMBIE under slock
+	movl $0, slock(%rip)
+	sti
+	jmp kill_free
+
+kill_free:	// flush everywhere, free, say so
+	call tlb_shoot
+	movl %ebp, %edi
+	call reap_free
+	leaq s_kill(%rip), %rsi
+	call con_puts
+	leal '0'(%rbp), %ebx
+	call con_putc
+	leaq crlf(%rip), %rsi
+	call con_puts
+	popq %rbp
+	ret
+
+cmd_spawn:		// spawn <sel>: uloop in the first
+	call parse_hex	// FREE slot of 1-3, marking the
+	pushq %rbp	// <sel> counter
+	pushq %rbx
+	pushq %r13
+	movq %rax, %r13		// mktask's %r12 seed
+	movl $1, %ebx
+1:
+	leaq state(%rip), %rax
+	cmpl $0, (%rax,%rbx,4)	// FREE?
+	je 2f
+	incl %ebx
+	cmpl $4, %ebx
+	jb 1b
+	leaq e_what(%rip), %rsi	// no free slot
+	call con_puts
+	jmp 8f
+2:
+	movq ucode(%rip), %rbp	// the uloop blob
+	call mktask
+	cli
+	call slot_lock
+	leaq state(%rip), %rax
+	movl $1, (%rax,%rbx,4)	// READY
+	movl $0, slock(%rip)
+	sti
+	movl %ebx, %ebp		// con_puts clobbers %rbx:
+	leaq s_spwn(%rip), %rsi	// the digit waits in a
+	call con_puts		// preserved register
+	leal '0'(%rbp), %ebx
+	call con_putc
+	leaq crlf(%rip), %rsi
+	call con_puts
+8:
+	popq %r13
+	popq %rbx
+	popq %rbp
+	ret
+
 	.section .rodata
 prompt:	.asciz "pyx> "
 bs_seq:	.asciz "\b \b"
@@ -177,8 +292,28 @@ c_mem:	.asciz "mem"
 c_peek:	.asciz "peek"
 c_poke:	.asciz "poke"
 c_trap:	.asciz "trap"
+c_ps:	.asciz "ps"
+c_kill:	.asciz "kill"
+c_spawn:
+	.asciz "spawn"
+s_ca:	.asciz "cnt a="
+s_cb:	.asciz " b="
+s_cc:	.asciz " c="
+s_kill:	.asciz "PYROXENE KILLED "
+s_spwn:	.asciz "PYROXENE SPAWNED "
 e_what:	.asciz "?\r\n"
-h_txt:	.asciz "help ticks mem peek <a> poke <a> <v> trap\r\n"
+h_txt:	.asciz "help ticks mem peek <a> poke <a> <v> ps kill <n> spawn <n> trap\r\n"
+	.balign 8
+ctab:	.quad c_help, cmd_help	// (word, handler) pairs;
+	.quad c_ticks, cmd_ticks	// mem reprints the
+	.quad c_mem, mem_init		// E820 map
+	.quad c_peek, cmd_peek
+	.quad c_poke, cmd_poke
+	.quad c_ps, cmd_ps
+	.quad c_kill, cmd_kill
+	.quad c_spawn, cmd_spawn
+	.quad c_trap, cmd_trap
+	.quad 0
 
 	.section .bss
 buf:	.skip 64

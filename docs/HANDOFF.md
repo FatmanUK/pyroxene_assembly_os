@@ -21,10 +21,11 @@ context.
 
 ## State at last update
 
-- Last commit: `401b7d9` (M28 CPU discovery). M27
-  (`efd0c67`, GICv3) and M28 are landed, gated green
-  (smoke 4 boots, prove 22 PASS lines) and **unpushed**.
-- Remaining plan work: M29 sleep syscall + WAITING,
-  M30 shell ps/spawn/kill, M31 records pass.
+- Landed and green, all **unpushed**: M27 GICv3
+  (`efd0c67`), M28 CPU discovery (`401b7d9`), docs
+  (`1a99240`), M29 sleep/WAITING (`33d5ce9`), M30 shell
+  ps/kill/spawn (gated with prove at 24 PASS lines).
+- Remaining plan work: M31 records pass, then the plan
+  is complete.
 - Working tree: clean apart from forward work in
   progress.

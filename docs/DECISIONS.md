@@ -124,7 +124,7 @@ this way. Append to it whenever a new decision is made.
   Both cap at 8 recorded IDs and 3 woken secondaries (the
   scheduler has exactly 3 idle slots).
 
-## M29+ (recorded as designed)
+## Sleep & shell task control (M29-30)
 
 - **sleep(n) is LAZY**: the handler only stores
   `ticks+n` and a want-wait flag; the task parks at its
@@ -132,11 +132,30 @@ this way. Append to it whenever a new decision is made.
   switchable frame. sleep(n) = "park ~n ticks", good to
   one tick. WAITING slots are promoted back to READY in
   place by the pick scan (under slock). Termination
-  holds: main and the idles never sleep.
+  holds: main, task A and the idles never sleep nor die.
 - **sleep is gate/svc-only too**, although it would be
   safe on the fast path: uloop already proves the fast
   path, and one dispatch rule ("state-changing syscalls
   use the gate") is simpler than two.
+- **reap_free takes the slot as an argument** (M30): the
+  hardcoded slot-3 offsets became indexed so the shell's
+  kill shares the one freeing path. The pmm accounting
+  verdict is only meaningful against slot 3's baseline,
+  so kill ignores it and the boot-time reap_check stays
+  the accounting proof.
+- **Shell dispatch is a (word, handler) table**: the
+  if-chain was about to pass 40 lines with three new
+  commands; a ctab walk keeps do_cmd a short loop and a
+  new command is one table row plus its handler.
+- **kill only flips READY or WAITING to ZOMBIE, under
+  slock, with a bounded retry** — a RUNNING target is
+  off its CPU within one tick, so the shell (BSP main
+  thread, preemptible) just waits a tick and retries;
+  FREE/ZOMBIE targets time out to "?" rather than free
+  pages someone may still hold. spawn reuses mktask and
+  the uloop blob verbatim in the first FREE slot of 1-3.
+  Both run on the BSP main thread, keeping the pmm
+  single-caller contract without any new locking.
 
 ## Testing philosophy
 

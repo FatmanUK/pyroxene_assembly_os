@@ -26,7 +26,7 @@
 	.section .text
 	.global sched_init, sched_start, sched_check
 	.global sched_pick, sched_exit, mp_check, reap_check
-	.global sleep_check
+	.global sleep_check, slot_lock, reap_free, mktask
 
 sched_init:
 	stp x29, x30, [sp, #-16]!
@@ -220,7 +220,8 @@ reap_check:	// the probe died: reclaim, respawn, then
 	stp x29, x30, [sp, #-16]!	// reap again when
 	bl zwait	// the respawned task exits. Missing
 	cbz w0, 9f	// zombie or unbalanced accounting:
-	bl reap_free	// no line, smoke fails honestly.
+	mov w0, #3	// no line, smoke fails honestly.
+	bl reap_free	// 3 = the probe's slot
 	cbz w0, 2f
 	ldr x0, =s_reap
 	bl lprint
@@ -228,6 +229,7 @@ reap_check:	// the probe died: reclaim, respawn, then
 	bl respawn
 	bl zwait		// phase 2: D died by exit(3)
 	cbz w0, 9f
+	mov w0, #3
 	bl reap_free
 	cbz w0, 9f
 	ldr x0, =s_exit
@@ -270,27 +272,28 @@ lprint:			// print x0 under the MP lock
 	ldp x29, x30, [sp], #16
 	ret
 
-reap_free:	// flush ASID 3, free slot 3's pages ->
-	stp x29, x30, [sp, #-16]!	// w0 1 if the
-	mov x0, #3			// accounting balances
-	lsl x0, x0, #48		// the dead task's ASID: kill
+reap_free:	// w0 slot: flush its ASID, free its pages
+	stp x29, x30, [sp, #-16]!	// -> w0 1 if the
+	stp x19, x20, [sp, #-16]!	// accounting balances
+	mov w19, w0	// (only slot 3's baseline matters)
+	lsl x0, x19, #48	// the dead task's ASID: kill
 	tlbi aside1is, x0	// its tagged entries on every
 	dsb ish			// CPU (IS = broadcast)
 	ldr x9, =task_root
-	ldr x0, [x9, #24]
+	ldr x0, [x9, x19, lsl #3]
 	and x0, x0, #0x0000ffffffffffff	// untag the root
 	bl vm_free		// all its table pages
 	ldr x9, =task_ustk
-	ldr x0, [x9, #24]
+	ldr x0, [x9, x19, lsl #3]
 	bl pmm_free
 	ldr x9, =kstack
-	ldr x0, [x9, #24]
+	ldr x0, [x9, x19, lsl #3]
 	sub x0, x0, #4096	// kstack holds the stack TOP
 	bl pmm_free
-	msr daifset, #2		// slot 3 -> FREE under slock
+	msr daifset, #2		// slot -> FREE under slock
 	bl slot_lock
 	ldr x9, =state
-	str wzr, [x9, #12]
+	str wzr, [x9, x19, lsl #2]
 	ldr x9, =slock
 	stlr wzr, [x9]
 	msr daifclr, #2
@@ -303,6 +306,7 @@ reap_free:	// flush ASID 3, free slot 3's pages ->
 	b.ne 1f
 	mov w0, #1
 1:
+	ldp x19, x20, [sp], #16
 	ldp x29, x30, [sp], #16
 	ret
 

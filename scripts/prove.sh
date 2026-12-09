@@ -258,6 +258,39 @@ props() {
 	chk high-amd64 "00000000cafef00d" "PYROXENE TRAP"
 }
 
+# ---------------- shell task control -----------------------
+
+# kill a live task, respawn into the freed slot (cued by
+# the KILLED/SPAWNED lines in the live log), then trap
+feed_tasks() {
+	wait_prompt || return
+	sleep 0.2
+	printf 'ps\r'
+	sleep 0.3
+	printf 'kill 1\r'
+	local i
+	for i in $(seq 1 100); do
+		grep -q "PYROXENE KILLED" "$log" && break
+		sleep 0.1
+	done
+	printf 'spawn 0\r'
+	for i in $(seq 1 100); do
+		grep -q "PYROXENE SPAWNED" "$log" && break
+		sleep 0.1
+	done
+	sleep 0.3
+	printf 'trap\r'
+}
+
+tasks() {
+	run tasks-amd64 feed_tasks $Q_A64 -smp 4
+	chk tasks-amd64 "${BASE[@]}" "PYROXENE KILLED 1" \
+		"PYROXENE SPAWNED 1"
+	run tasks-arm64 feed_tasks $Q_ARM -smp 4
+	chk tasks-arm64 "${BASE[@]}" "PYROXENE KILLED 1" \
+		"PYROXENE SPAWNED 1"
+}
+
 # ---------------- negative tests --------------------------
 
 feed_neg() {
@@ -284,6 +317,7 @@ negative() {
 static_checks
 matrix
 props
+tasks
 negative
 
 exit $fail

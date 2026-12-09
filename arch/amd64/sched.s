@@ -26,7 +26,8 @@
 	.section .text
 	.global sched_init, sched_start, sched_check
 	.global sched_pick, sched_exit, mp_check, reap_check
-	.global sleep_check
+	.global sleep_check, slot_lock, tlb_shoot, reap_free
+	.global mktask
 
 sched_init:
 	pushq %rbx
@@ -203,6 +204,7 @@ reap_check:	// the probe died: reclaim, respawn, then
 	leaq s_shoot(%rip), %rsi
 	call lprint
 1:
+	movl $3, %edi		// the probe's slot
 	call reap_free
 	testl %eax, %eax
 	jz 2f
@@ -214,6 +216,7 @@ reap_check:	// the probe died: reclaim, respawn, then
 	testl %eax, %eax
 	jz 9f
 	call tlb_shoot		// same flush, no reprint
+	movl $3, %edi
 	call reap_free
 	testl %eax, %eax
 	jz 9f
@@ -273,17 +276,23 @@ tlb_shoot:	// flush the dead task's entries on every
 	popq %rbx
 	ret
 
-reap_free:	// free slot 3's pages -> %eax 1 if the
-	movq task_root + 24(%rip), %rdi	// accounting
-	call vm_free		// balances. All its table
-	movq task_ustk + 24(%rip), %rax	// pages, then the
-	call pmm_free			// stacks by hand
-	movq kstack + 24(%rip), %rax
+reap_free:	// %edi slot: free its pages -> %eax 1 if
+	pushq %rbx	// the accounting balances (only slot
+	movslq %edi, %rbx	// 3's baseline is meaningful)
+	leaq task_root(%rip), %rax
+	movq (%rax,%rbx,8), %rdi
+	call vm_free		// all its table pages, then
+	leaq task_ustk(%rip), %rax	// the stacks by hand
+	movq (%rax,%rbx,8), %rax
+	call pmm_free
+	leaq kstack(%rip), %rax
+	movq (%rax,%rbx,8), %rax
 	subq $4096, %rax	// kstack holds the stack TOP
 	call pmm_free
-	cli			// slot 3 -> FREE under slock
+	cli			// slot -> FREE under slock
 	call slot_lock
-	movl $0, state + 12(%rip)
+	leaq state(%rip), %rax
+	movl $0, (%rax,%rbx,4)
 	movl $0, slock(%rip)
 	sti
 	xorl %eax, %eax		// every page back?
@@ -292,6 +301,7 @@ reap_free:	// free slot 3's pages -> %eax 1 if the
 	jne 1f
 	movl $1, %eax
 1:
+	popq %rbx
 	ret
 
 respawn:	// task D in the freed slot, recycling
