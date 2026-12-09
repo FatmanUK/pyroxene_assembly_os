@@ -2,8 +2,10 @@
 // from the boot sector's GDT), per-CPU 64-bit TSSes (RSP0
 // for ring3->ring0 entry) and two syscall paths with one
 // ABI (nr %rax, arg %rdi; 1=getticks -> %rax, 2=mark(n),
-// 3=exit — gate only: dying on the fast path would leave
-// this CPU's GS swapped, so its dispatch falls through):
+// 3=exit, 4=sleep(n) — both gate only: dying on the fast
+// path would leave this CPU's GS swapped, and sleep keeps
+// the one dispatch rule "state-changing syscalls use the
+// gate"; the fast path's dispatch falls through):
 // the int $0x30 gate (CPU loads RSP0 from the TSS) and
 // the syscall/sysret fast path — STAR picks kernel CS
 // 0x08 and sysret CS/SS from base 0x10 (the GDT was laid
@@ -24,6 +26,7 @@
 	.section .text
 	.global user_init, sys_init, user_load, ufault
 	.global ucode, ucode_probe, ucode_exit, gdtr
+	.global ucode_sleep
 	.global sys_fast_init, percpu
 
 user_init:
@@ -165,8 +168,12 @@ sys_entry:			// runs on the task's kernel
 	jmp 3f
 4:
 	cmpq $3, %rax
-	jne 3f
+	jne 5f
 	jmp udie		// exit: never returns
+5:
+	cmpq $4, %rax
+	jne 3f
+	call sys_sleep
 3:
 	popq %r11
 	popq %r10
@@ -194,6 +201,9 @@ user_load:			// task loops -> one pmm page
 	movq ucode(%rip), %rax
 	addq $(uexit - uloop), %rax
 	movq %rax, ucode_exit(%rip)
+	movq ucode(%rip), %rax
+	addq $(usleep - uloop), %rax
+	movq %rax, ucode_sleep(%rip)
 	popq %rsi
 	popq %rdi
 	ret
@@ -219,6 +229,14 @@ uexit:
 	movq $3, %rax		// exit: gate only (the fast
 	int $0x30		// path can't die — swapgs)
 	jmp uexit
+usleep:
+	movq $2, %rax		// mark(%r12) each wake,
+	movq %r12, %rdi		// park 20 ticks between
+	int $0x30
+	movq $4, %rax		// sleep: gate only, like
+	movq $20, %rdi		// every state changer
+	int $0x30
+	jmp usleep
 uloop_end:
 
 ufault:				// ring-3 fault: contain it —
@@ -242,6 +260,21 @@ udie:				// the current task dies: slot
 	movq %rax, %rsp		// stack; the kstack is
 	movl $0, slock(%rip)	// abandoned for the reaper
 	jmp irq_resume		// (never freed by its rider)
+
+sys_sleep:	// %rdi ticks: LAZY — store the wake tick
+	movl $0xfee00020, %eax	// and the park-me flag; the
+	movq %rax, %rcx		// task parks at its NEXT tick
+	movl (%rcx), %ecx	// (only the tick path builds
+	shrl $24, %ecx		// a switchable frame)
+	leaq cur(%rip), %rax	// this CPU's current slot
+	movl (%rax,%rcx,4), %ecx
+	movl ticks(%rip), %eax
+	addl %edi, %eax
+	leaq twake(%rip), %rdx
+	movl %eax, (%rdx,%rcx,4)
+	leaq wantw(%rip), %rax
+	movl $1, (%rax,%rcx,4)
+	ret
 
 sys_mark:		// %rdi: 0 -> cnt_a, 1 -> cnt_b,
 			// else cnt_c
@@ -299,6 +332,8 @@ ucode:	.quad 0
 ucode_probe:
 	.quad 0
 ucode_exit:
+	.quad 0
+ucode_sleep:
 	.quad 0
 
 	.section .data

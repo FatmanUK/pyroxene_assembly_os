@@ -8,13 +8,14 @@
 // once and parks the task at EL1 — the kernel and the
 // other tasks keep running. ABI: nr x8, arg x0;
 // 1=getticks -> x0, 2=mark(n), 3=exit (the task dies via
-// udie); syscalls clobber x9-x15.
+// udie), 4=sleep(n) (lazy: the task parks at its next
+// tick); syscalls clobber x9-x15.
 // mark increments cnt_a/cnt_b and prints the USER line
 // once both are nonzero.
 
 	.section .text
 	.global user_load, sys_call, ufault
-	.global ucode, ucode_probe, ucode_exit
+	.global ucode, ucode_probe, ucode_exit, ucode_sleep
 
 user_load:			// task loops -> one pmm page
 	stp x29, x30, [sp, #-16]!
@@ -26,6 +27,9 @@ user_load:			// task loops -> one pmm page
 	str x10, [x9]
 	add x10, x0, #(uexit - uloop)
 	ldr x9, =ucode_exit
+	str x10, [x9]
+	add x10, x0, #(usleep - uloop)
+	ldr x9, =ucode_sleep
 	str x10, [x9]
 	mov x11, x0
 	ldr x9, =uloop
@@ -69,6 +73,14 @@ uexit:
 	mov x8, #3		// exit
 	svc #0
 	b uexit
+usleep:
+	mov x8, #2		// mark(x19) each wake,
+	mov x0, x19		// park 20 ticks between
+	svc #0
+	mov x8, #4		// sleep
+	mov x0, #20
+	svc #0
+	b usleep
 uloop_end:
 
 ufault:				// EL0 fault: contain it — the
@@ -106,6 +118,25 @@ sys_call:			// on the task's kernel stack
 	b.ne 3f
 	b udie			// exit: never returns
 3:
+	cmp x8, #4
+	b.ne 4f
+	b sys_sleep
+4:
+	eret
+
+sys_sleep:	// x0 ticks: LAZY — store the wake tick
+	mrs x12, mpidr_el1	// and the park-me flag; the
+	and x12, x12, #0xff	// task parks at its NEXT
+	ldr x9, =cur		// tick (only the tick path
+	ldr w12, [x9, x12, lsl #2]	// builds a frame)
+	ldr x9, =ticks
+	ldr x10, [x9]
+	add x10, x10, x0
+	ldr x9, =twake
+	str x10, [x9, x12, lsl #3]
+	ldr x9, =wantw
+	mov w10, #1
+	str w10, [x9, x12, lsl #2]
 	eret
 
 sys_mark:		// x0: 0 -> cnt_a, 1 -> cnt_b,
@@ -167,6 +198,8 @@ ucode:	.quad 0
 ucode_probe:
 	.quad 0
 ucode_exit:
+	.quad 0
+ucode_sleep:
 	.quad 0
 umsg:	.long 0
 isolf:	.long 0

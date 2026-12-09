@@ -5,8 +5,14 @@
 // preempting tick), 1 and 2 = ring-3 demo tasks, 3 = the
 // isolation probe, 4-6 = the APs' idle contexts (each
 // captured by that AP's first tick). Slot states FREE(0)/
-// READY(1)/RUNNING(2) keep two CPUs off one frame; tasks
-// migrate freely. User tasks each live in their OWN
+// READY(1)/RUNNING(2)/ZOMBIE(3)/WAITING(4) keep two CPUs
+// off one frame; tasks migrate freely. sleep(4) is LAZY:
+// the handler only sets wantw/twake and the task parks at
+// its NEXT tick (only the tick path builds a switchable
+// frame); the pick scan promotes an expired WAITING slot
+// back to READY in place. Termination: main, task A and
+// the idles never sleep nor die, so >= 1 slot stays READY
+// with any CPU count. User tasks each live in their OWN
 // address space (vm_task) with a pmm'd user stack plus a
 // kernel stack (this CPU's TSS.RSP0 is retargeted on
 // switch, with CR3). A seeded kernel stack holds the
@@ -20,6 +26,7 @@
 	.section .text
 	.global sched_init, sched_start, sched_check
 	.global sched_pick, sched_exit, mp_check, reap_check
+	.global sleep_check
 
 sched_init:
 	pushq %rbx
@@ -34,8 +41,8 @@ sched_init:
 	movq ucode(%rip), %rbp
 	xorl %r13d, %r13d
 	call mktask
-	movl $2, %ebx		// task B: mark(1)
-	movq ucode(%rip), %rbp
+	movl $2, %ebx		// task B: mark(1), then
+	movq ucode_sleep(%rip), %rbp	// sleep(20), forever
 	movl $1, %r13d
 	call mktask
 	movq pmm_used(%rip), %rax	// the reap proof's
@@ -74,18 +81,34 @@ sched_pick:		// %rdi old sp, %esi cpu -> %rax new
 	jmp 1b
 2:
 	leaq cur(%rip), %r9
-	movl (%r9,%r8,4), %edx	// current slot: save + READY
-	leaq task_sp(%rip), %rcx
-	movq %rdi, (%rcx,%rdx,8)
+	movl (%r9,%r8,4), %edx	// current slot: save, then
+	leaq task_sp(%rip), %rcx	// WAITING if it asked
+	movq %rdi, (%rcx,%rdx,8)	// to sleep, else READY
 	leaq state(%rip), %r10
-	movl $1, (%r10,%rdx,4)
+	leaq wantw(%rip), %rcx
+	movl (%rcx,%rdx,4), %eax	// consume the flag
+	movl $0, (%rcx,%rdx,4)
+	testl %eax, %eax
+	movl $1, %eax		// READY
+	jz 5f
+	movl $4, %eax		// WAITING
+5:
+	movl %eax, (%r10,%rdx,4)
 pick_scan:
 3:
 	incl %edx		// scan for the next READY
-	cmpl $7, %edx		// (terminates: ours is READY)
-	jb 4f
+	cmpl $7, %edx		// (terminates: main/A/idles
+	jb 4f			// never sleep nor die)
 	xorl %edx, %edx
 4:
+	cmpl $4, (%r10,%rdx,4)	// expired WAITING? promote
+	jne 6f			// it in place (under slock)
+	leaq twake(%rip), %rax
+	movl (%rax,%rdx,4), %eax
+	cmpl ticks(%rip), %eax
+	ja 3b			// still sleeping
+	movl $1, (%r10,%rdx,4)
+6:
 	cmpl $1, (%r10,%rdx,4)
 	jne 3b
 	movl $2, (%r10,%rdx,4)	// RUNNING
@@ -109,6 +132,8 @@ pick_scan:
 
 mktask:			// %ebx slot, %rbp entry, %r13 r12
 	pushq %r14	// seed: build one isolated task
+	leaq wantw(%rip), %rax	// no sleep flag rides over
+	movl $0, (%rax,%rbx,4)	// from the slot's last rider
 	call pmm_alloc		// user stack page
 	movq %rax, %r14
 	leaq task_ustk(%rip), %rcx	// the reaper frees it
@@ -292,6 +317,20 @@ respawn:	// task D in the freed slot, recycling
 	leaq s_resp(%rip), %rsi
 	jmp lprint
 
+sleep_check:	// task B parks between marks: WAITING
+	movl ticks(%rip), %ecx	// seen within 100 ticks?
+	addl $100, %ecx
+1:
+	cmpl $4, state + 8(%rip)
+	je 2f
+	hlt
+	cmpl %ecx, ticks(%rip)
+	jb 1b
+	ret		// silent: smoke fails honestly
+2:
+	leaq s_slp(%rip), %rsi
+	jmp lprint
+
 sched_start:
 	movl $1, sched_on(%rip)
 	ret
@@ -370,6 +409,7 @@ s_resp:	.asciz "PYROXENE RESPAWN OK\r\n"
 s_shoot:
 	.asciz "PYROXENE SHOOT OK\r\n"
 s_exit:	.asciz "PYROXENE EXIT OK\r\n"
+s_slp:	.asciz "PYROXENE SLEEP OK\r\n"
 
 	.section .data
 	.global sched_on, cur, task_sp, kstack, task_root
@@ -387,6 +427,9 @@ task_ustk:
 	.quad 0, 0, 0, 0, 0, 0, 0	// user stack pages
 state:	.long 0, 0, 0, 0, 0, 0, 0	// FREE/READY/RUNNING/
 slock:	.long 0			// ZOMBIE; slock guards all
+	.global twake, wantw	// sleep: wake tick + the lazy
+twake:	.long 0, 0, 0, 0, 0, 0, 0	// park-me flag, per
+wantw:	.long 0, 0, 0, 0, 0, 0, 0	// slot (user.s writes)
 	.global shoot_ack	// shoot_stub (irq.s) counts in
 shoot_ack:
 	.long 0

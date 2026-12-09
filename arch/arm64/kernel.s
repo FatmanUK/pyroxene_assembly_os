@@ -96,7 +96,8 @@ entry:
 	bl sched_check
 	bl mp_check		// user code on every CPU
 	bl reap_check		// the dead probe: reclaim +
-	bl shell_run		// respawn. shell_run never
+	bl sleep_check		// respawn; then task B seen
+	bl shell_run		// parked. shell_run never
 1:				// returns; its 'trap' command
 	wfe			// raises the deliberate
 	b 1b			// breakpoint

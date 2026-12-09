@@ -5,8 +5,15 @@
 // by the first preempting tick), 1 and 2 = EL0 demo
 // tasks, 3 = the isolation probe, 4-6 = the secondaries'
 // idle contexts (each captured by that CPU's first tick).
-// Slot states FREE(0)/READY(1)/RUNNING(2) keep two CPUs
-// off one frame; tasks migrate freely. User tasks each
+// Slot states FREE(0)/READY(1)/RUNNING(2)/ZOMBIE(3)/
+// WAITING(4) keep two CPUs off one frame; tasks migrate
+// freely. sleep(4) is LAZY: the handler only sets wantw/
+// twake and the task parks at its NEXT tick (only the
+// tick path builds a switchable frame); the pick scan
+// promotes an expired WAITING slot back to READY in
+// place. Termination: main, task A and the idles never
+// sleep nor die, so >= 1 slot stays READY with any CPU
+// count. User tasks each
 // live in their OWN address space (vm_task), on a pmm'd
 // user stack (SP_EL0) and kernel stack (where the
 // 272-byte frame lives: ELR = entry, SPSR = 0 = EL0t with
@@ -19,6 +26,7 @@
 	.section .text
 	.global sched_init, sched_start, sched_check
 	.global sched_pick, sched_exit, mp_check, reap_check
+	.global sleep_check
 
 sched_init:
 	stp x29, x30, [sp, #-16]!
@@ -35,8 +43,8 @@ sched_init:
 	ldr x20, [x9]
 	mov x21, #0
 	bl mktask
-	mov x19, #2		// task B: mark(1)
-	ldr x9, =ucode
+	mov x19, #2		// task B: mark(1), then
+	ldr x9, =ucode_sleep	// sleep(20), forever
 	ldr x20, [x9]
 	mov x21, #1
 	bl mktask
@@ -90,21 +98,38 @@ sched_pick:
 	stxr w11, w10, [x9]
 	cbnz w11, 1b
 	ldr x2, =cur
-	ldr w3, [x2, x1, lsl #2]	// current slot:
-	ldr x4, =task_sp		// save + READY
-	mov x5, sp
+	ldr w3, [x2, x1, lsl #2]	// current slot: save,
+	ldr x4, =task_sp	// then WAITING if it asked to
+	mov x5, sp		// sleep, else READY
 	str x5, [x4, x3, lsl #3]
 	ldr x6, =state
-	mov w7, #1
+	ldr x10, =wantw
+	ldr w11, [x10, x3, lsl #2]	// consume the flag
+	str wzr, [x10, x3, lsl #2]
+	mov w7, #1		// READY
+	cmp w11, #0
+	mov w11, #4		// WAITING
+	csel w7, w11, w7, ne
 	str w7, [x6, x3, lsl #2]
 pick_scan:
 2:
 	add w3, w3, #1		// scan for the next READY
-	cmp w3, #7		// (terminates: ours is READY)
-	b.lo 3f
+	cmp w3, #7		// (terminates: main/A/idles
+	b.lo 3f			// never sleep nor die)
 	mov w3, #0
 3:
 	ldr w7, [x6, x3, lsl #2]
+	cmp w7, #4		// expired WAITING? promote
+	b.ne 4f			// it in place (under slock)
+	ldr x10, =twake
+	ldr x10, [x10, x3, lsl #3]
+	ldr x11, =ticks
+	ldr x11, [x11]
+	cmp x11, x10
+	b.lo 2b			// still sleeping
+	mov w7, #1
+	str w7, [x6, x3, lsl #2]
+4:
 	cmp w7, #1
 	b.ne 2b
 	mov w7, #2		// RUNNING
@@ -147,7 +172,9 @@ sched_exit:
 mktask:			// x19 slot, x20 entry, x21 reg
 	stp x29, x30, [sp, #-16]!	// seed: build one
 	stp x22, x23, [sp, #-16]!	// isolated task
-	bl pmm_alloc		// user stack page
+	ldr x9, =wantw		// no sleep flag rides over
+	str wzr, [x9, x19, lsl #2]	// from the slot's
+	bl pmm_alloc		// last rider. user stack page
 	mov x22, x0
 	ldr x9, =task_ustk	// the reaper frees it
 	str x0, [x9, x19, lsl #3]
@@ -314,6 +341,29 @@ respawn:	// task D in the freed slot, recycling its
 	ldp x29, x30, [sp], #16
 	ret
 
+sleep_check:	// task B parks between marks: WAITING
+	stp x29, x30, [sp, #-16]!	// seen within 100
+	ldr x9, =ticks			// ticks?
+	ldr x12, [x9]
+	add x12, x12, #100
+1:
+	ldr x9, =state
+	ldr w10, [x9, #8]
+	cmp w10, #4
+	b.eq 2f
+	wfi
+	ldr x9, =ticks
+	ldr x10, [x9]
+	cmp x10, x12
+	b.lo 1b
+	b 3f		// silent: smoke fails honestly
+2:
+	ldr x0, =s_slp
+	bl lprint
+3:
+	ldp x29, x30, [sp], #16
+	ret
+
 sched_start:
 	ldr x9, =sched_on
 	mov w10, #1
@@ -412,6 +462,7 @@ s_mpok:	.asciz " OK\r\n"
 s_reap:	.asciz "PYROXENE REAP OK\r\n"
 s_resp:	.asciz "PYROXENE RESPAWN OK\r\n"
 s_exit:	.asciz "PYROXENE EXIT OK\r\n"
+s_slp:	.asciz "PYROXENE SLEEP OK\r\n"
 
 	.section .data
 	.global sched_on, cur, task_sp, task_root, cnt_a, cnt_b
@@ -431,6 +482,10 @@ task_ustk:				// the reaper
 	.quad 0, 0, 0, 0, 0, 0, 0	// user stack pages
 state:	.long 0, 0, 0, 0, 0, 0, 0	// FREE/READY/RUNNING/
 slock:	.long 0			// ZOMBIE; slock guards all
+	.global twake, wantw	// sleep: wake tick + the lazy
+	.balign 8		// park-me flag, per slot
+twake:	.quad 0, 0, 0, 0, 0, 0, 0	// (user.s writes)
+wantw:	.long 0, 0, 0, 0, 0, 0, 0
 cpu_mask:
 	.long 0			// CPUs seen marking user code
 	.balign 8		// exclusives fault unaligned

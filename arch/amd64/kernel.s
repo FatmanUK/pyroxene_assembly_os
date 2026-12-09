@@ -29,7 +29,8 @@ _start:
 	call sched_check
 	call mp_check		// user code on every CPU
 	call reap_check		// the dead probe: reclaim +
-	call shell_run		// respawn. shell_run never
+	call sleep_check	// respawn; then task B seen
+	call shell_run		// parked. shell_run never
 1:				// returns; its 'trap' command
 	hlt			// raises the deliberate
 	jmp 1b			// breakpoint
