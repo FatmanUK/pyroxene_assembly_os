@@ -61,6 +61,12 @@ the smoke test on every run:
   (`MP x4 OK` proves user code ran on all of them). Tasks
   can sleep: a WAITING slot parks until its wake tick and
   is promoted back in place (`SLEEP OK`).
+- **IPC**: one-word mailbox per task slot — `recv` parks
+  the task (woken only by a sender), `send` delivers and
+  wakes. Proven every boot by a receiver task that waits,
+  gets a magic word and exits (`IPC OK`); the shell's
+  `send <slot> <val>` is harness-driven, with busy and
+  bad-slot sends refused.
 - **User mode**: the demo tasks run at ring 3 / EL0 and can
   only advance via syscalls — `int $0x30` / `svc #0`, plus
   the amd64 `syscall`/`sysret` fast path (both exercised
@@ -88,7 +94,7 @@ the smoke test on every run:
   literally the content of `boot.txt`, cat'ed at boot;
   `cat` of a missing name answers `?`).
 - **Shell**: polled serial monitor (`help ticks mem peek
-  poke read ls cat ps kill spawn trap`) with task
+  poke read ls cat ps kill spawn send trap`) with task
   control — `kill`
   reaps a running task through the same freeing path as
   the boot-time reaper, `spawn` builds a new one into the
@@ -147,9 +153,11 @@ assumption by file) for when the IP-KVM rig arrives.
   register conventions are documented at the top of each
   `console.s`.
 - Syscall ABI: number in `%rax`/`x8`, argument in
-  `%rdi`/`x0`; 1 = getticks, 2 = mark(n), 3 = exit,
-  4 = sleep(n ticks) (3 and 4 gate/svc only — state-
-  changing syscalls never use the amd64 fast path).
+  `%rdi`/`x0` (second argument in `%rsi`/`x1`);
+  1 = getticks, 2 = mark(n), 3 = exit,
+  4 = sleep(n ticks), 5 = send(dst, val),
+  6 = recv (3-6 gate/svc only — state-changing
+  syscalls never use the amd64 fast path).
 - Every milestone lands as one GPG-signed commit whose
   message records what was *found*, with the smoke test
   green across all four boots.

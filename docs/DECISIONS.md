@@ -213,6 +213,36 @@ this way. Append to it whenever a new decision is made.
   sector-aligned on-disk layout; building it needs no
   tooling beyond tar.
 
+## Kernel plumbing (M35-)
+
+- **IPC is one word per slot, try-and-park** (M35): recv
+  cannot block inside the syscall handler — the parked
+  frame is the *tick* frame, whose resume point is
+  wherever the tick landed, so a handler cannot deliver a
+  return value into it. recv therefore returns the
+  message or 0, and arms the park (wantw=1, twake=MAX)
+  only when empty; user code loops. send stores the word
+  and wakes the receiver by writing twake=0, so the
+  existing pick-scan promotion *is* the wakeup — no new
+  scheduler states, no queues. 0 means "empty", so
+  messages are nonzero by convention.
+- **Both ends run under slot_lock**: a send landing
+  between recv's empty-check and its twake=MAX write
+  would be a lost wakeup (the receiver parks forever).
+  The lock closes it; both paths already run IRQs-off.
+- **send/recv are gate/svc-only**, like exit and sleep:
+  one dispatch rule, "state-changing syscalls use the
+  gate".
+- **zwait generalised to swait(state)** instead of a
+  second copy: the IPC check needs "slot 3 WAITING" and
+  "slot 3 ZOMBIE"; one bounded poll serves both.
+- **ipc_check is a third lifecycle pass through slot 3**:
+  a receiver blob parks in recv, ksend (the same locked
+  body the shell's `send` uses) delivers a magic the blob
+  compares against its seed, and it exits — one line
+  proves park, wakeup, payload integrity and another
+  reap/respawn recycling of the slot.
+
 ## Testing philosophy
 
 - **Every feature lands with a proof line** ("PYROXENE

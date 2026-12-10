@@ -100,8 +100,9 @@ entry:
 	bl mp_check		// user code on every CPU
 	bl reap_check		// the dead probe: reclaim +
 	bl sleep_check		// respawn; then task B seen
-	bl shell_run		// parked. shell_run never
-1:				// returns; its 'trap' command
+	bl ipc_check		// parked; then a recv task
+	bl shell_run		// woken by ksend. shell_run
+1:				// never returns; its 'trap'
 	wfe			// raises the deliberate
 	b 1b			// breakpoint
 

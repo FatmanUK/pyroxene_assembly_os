@@ -27,6 +27,7 @@
 	.global sched_init, sched_start, sched_check
 	.global sched_pick, sched_exit, mp_check, reap_check
 	.global sleep_check, slot_lock, reap_free, mktask
+	.global ipc_check
 
 sched_init:
 	stp x29, x30, [sp, #-16]!
@@ -172,9 +173,11 @@ sched_exit:
 mktask:			// x19 slot, x20 entry, x21 reg
 	stp x29, x30, [sp, #-16]!	// seed: build one
 	stp x22, x23, [sp, #-16]!	// isolated task
-	ldr x9, =wantw		// no sleep flag rides over
-	str wzr, [x9, x19, lsl #2]	// from the slot's
-	bl pmm_alloc		// last rider. user stack page
+	ldr x9, =wantw		// no sleep flag nor stale
+	str wzr, [x9, x19, lsl #2]	// message rides over
+	ldr x9, =mfull		// from the slot's last rider
+	str wzr, [x9, x19, lsl #2]
+	bl pmm_alloc		// user stack page
 	mov x22, x0
 	ldr x9, =task_ustk	// the reaper frees it
 	str x0, [x9, x19, lsl #3]
@@ -218,16 +221,18 @@ slot_lock:		// take slock; IRQs must be off
 
 reap_check:	// the probe died: reclaim, respawn, then
 	stp x29, x30, [sp, #-16]!	// reap again when
-	bl zwait	// the respawned task exits. Missing
-	cbz w0, 9f	// zombie or unbalanced accounting:
-	mov w0, #3	// no line, smoke fails honestly.
-	bl reap_free	// 3 = the probe's slot
+	mov w0, #3	// the respawned task exits. Missing
+	bl swait	// zombie or unbalanced accounting:
+	cbz w0, 9f	// no line, smoke fails honestly.
+	mov w0, #3	// 3 = the probe's slot
+	bl reap_free
 	cbz w0, 2f
 	ldr x0, =s_reap
 	bl lprint
 2:
 	bl respawn
-	bl zwait		// phase 2: D died by exit(3)
+	mov w0, #3		// phase 2: D died by exit(3)
+	bl swait
 	cbz w0, 9f
 	mov w0, #3
 	bl reap_free
@@ -238,14 +243,15 @@ reap_check:	// the probe died: reclaim, respawn, then
 	ldp x29, x30, [sp], #16
 	ret
 
-zwait:			// slot 3 ZOMBIE within 100 ticks?
-	ldr x9, =ticks	// -> w0 1/0
+swait:		// slot 3 in state w0 within 100 ticks?
+	mov w13, w0	// -> w0 1/0
+	ldr x9, =ticks
 	ldr x12, [x9]
 	add x12, x12, #100
 1:
 	ldr x9, =state
 	ldr w10, [x9, #12]
-	cmp w10, #3
+	cmp w10, w13
 	b.eq 2f
 	wfi
 	ldr x9, =ticks
@@ -368,6 +374,40 @@ sleep_check:	// task B parks between marks: WAITING
 	ldp x29, x30, [sp], #16
 	ret
 
+ipc_check:	// a receiver parks in recv; ksend wakes
+	stp x29, x30, [sp, #-16]!	// it with the magic;
+	mov x19, #3	// it exits: reap and print. Slot 3
+	ldr x9, =ucode_recv	// is FREE here.
+	ldr x20, [x9]
+	mov x21, #0xcafe
+	bl mktask
+	msr daifset, #2
+	bl slot_lock
+	ldr x9, =state
+	mov w10, #1		// READY
+	str w10, [x9, #12]
+	ldr x9, =slock
+	stlr wzr, [x9]
+	msr daifclr, #2
+	mov w0, #4		// parked in recv?
+	bl swait
+	cbz w0, 9f	// silent: smoke fails honestly
+	mov x0, #3		// deliver the magic
+	mov x1, #0xcafe
+	bl ksend
+	cbnz w0, 9f
+	mov w0, #3		// it got the value: exit(3)
+	bl swait
+	cbz w0, 9f
+	mov w0, #3		// flush + free, like phase 2
+	bl reap_free
+	cbz w0, 9f
+	ldr x0, =s_ipc
+	bl lprint
+9:
+	ldp x29, x30, [sp], #16
+	ret
+
 sched_start:
 	ldr x9, =sched_on
 	mov w10, #1
@@ -467,6 +507,7 @@ s_reap:	.asciz "PYROXENE REAP OK\r\n"
 s_resp:	.asciz "PYROXENE RESPAWN OK\r\n"
 s_exit:	.asciz "PYROXENE EXIT OK\r\n"
 s_slp:	.asciz "PYROXENE SLEEP OK\r\n"
+s_ipc:	.asciz "PYROXENE IPC OK\r\n"
 
 	.section .data
 	.global sched_on, cur, task_sp, task_root, cnt_a, cnt_b
@@ -490,6 +531,10 @@ slock:	.long 0			// ZOMBIE; slock guards all
 	.balign 8		// park-me flag, per slot
 twake:	.quad 0, 0, 0, 0, 0, 0, 0	// (user.s writes)
 wantw:	.long 0, 0, 0, 0, 0, 0, 0
+	.global mbox, mfull	// one-word IPC mailbox per
+	.balign 8		// slot (user.s writes, under
+mbox:	.quad 0, 0, 0, 0, 0, 0, 0	// slock)
+mfull:	.long 0, 0, 0, 0, 0, 0, 0
 cpu_mask:
 	.long 0			// CPUs seen marking user code
 	.balign 8		// exclusives fault unaligned

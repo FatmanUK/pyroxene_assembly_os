@@ -1,7 +1,8 @@
 // Pyroxene amd64 serial monitor shell. Polled RX, echo,
 // CR ends the line, DEL/BS edits. Commands: help, ticks,
 // mem, peek <hex>, poke <hex> <hex>, read <sector>, ps,
-// kill <slot>, spawn <sel>, trap. trap raises the deliberate
+// kill <slot>, spawn <sel>, send <slot> <val>, trap.
+// trap raises the deliberate
 // breakpoint (dump-and-halt), which is also the smoke
 // test's exit path. Never returns. Dispatch walks ctab
 // ((word, handler) pairs); word_is leaves %rsi on the
@@ -299,6 +300,20 @@ cmd_spawn:		// spawn <sel>: uloop in the first
 	popq %rbp
 	ret
 
+cmd_send:	// send <slot> <hexval>: one word into a
+	call parse_hex		// task's mailbox
+	movq %rax, %rdi
+	call parse_hex
+	movq %rax, %rsi
+	call ksend
+	testl %eax, %eax
+	jz 1f
+	leaq e_what(%rip), %rsi	// bad slot, dead, or busy
+	jmp con_puts
+1:
+	leaq s_sent(%rip), %rsi
+	jmp con_puts
+
 	.section .rodata
 prompt:	.asciz "pyx> "
 bs_seq:	.asciz "\b \b"
@@ -319,8 +334,10 @@ s_cb:	.asciz " b="
 s_cc:	.asciz " c="
 s_kill:	.asciz "PYROXENE KILLED "
 s_spwn:	.asciz "PYROXENE SPAWNED "
+s_sent:	.asciz "PYROXENE SENT\r\n"
+c_send:	.asciz "send"
 e_what:	.asciz "?\r\n"
-h_txt:	.asciz "help ticks mem peek <a> poke <a> <v> read <s> ls cat <f> ps kill <n> spawn <n> trap\r\n"
+h_txt:	.asciz "help ticks mem peek <a> poke <a> <v> read <s> ls cat <f> ps kill <n> spawn <n> send <n> <v> trap\r\n"
 c_read:	.asciz "read"
 c_ls:	.asciz "ls"
 c_cat:	.asciz "cat"
@@ -338,6 +355,7 @@ ctab:	.quad c_help, cmd_help	// (word, handler) pairs;
 	.quad c_ps, cmd_ps
 	.quad c_kill, cmd_kill
 	.quad c_spawn, cmd_spawn
+	.quad c_send, cmd_send
 	.quad c_trap, cmd_trap
 	.quad 0
 

@@ -27,7 +27,7 @@
 	.global sched_init, sched_start, sched_check
 	.global sched_pick, sched_exit, mp_check, reap_check
 	.global sleep_check, slot_lock, tlb_shoot, reap_free
-	.global mktask
+	.global mktask, ipc_check
 
 sched_init:
 	pushq %rbx
@@ -133,8 +133,10 @@ pick_scan:
 
 mktask:			// %ebx slot, %rbp entry, %r13 r12
 	pushq %r14	// seed: build one isolated task
-	leaq wantw(%rip), %rax	// no sleep flag rides over
-	movl $0, (%rax,%rbx,4)	// from the slot's last rider
+	leaq wantw(%rip), %rax	// no sleep flag nor stale
+	movl $0, (%rax,%rbx,4)	// message rides over from
+	leaq mfull(%rip), %rax	// the slot's last rider
+	movl $0, (%rax,%rbx,4)
 	call pmm_alloc		// user stack page
 	movq %rax, %r14
 	leaq task_ustk(%rip), %rcx	// the reaper frees it
@@ -195,11 +197,12 @@ slot_lock:		// take slock; IRQs must be off
 	ret
 
 reap_check:	// the probe died: reclaim, respawn, then
-	call zwait	// reap again when the respawned
-	testl %eax, %eax	// task exits voluntarily.
-	jz 9f		// Missing zombie or unbalanced
-	call tlb_shoot	// accounting: no line, the smoke
-	testl %eax, %eax	// run fails honestly.
+	movl $3, %edi	// reap again when the respawned
+	call swait	// task exits voluntarily.
+	testl %eax, %eax	// Missing zombie or
+	jz 9f		// unbalanced accounting: no line,
+	call tlb_shoot	// the smoke run fails honestly.
+	testl %eax, %eax
 	jz 1f
 	leaq s_shoot(%rip), %rsi
 	call lprint
@@ -212,7 +215,8 @@ reap_check:	// the probe died: reclaim, respawn, then
 	call lprint
 2:
 	call respawn
-	call zwait		// phase 2: D died by exit(3)
+	movl $3, %edi		// phase 2: D died by exit(3)
+	call swait
 	testl %eax, %eax
 	jz 9f
 	call tlb_shoot		// same flush, no reprint
@@ -225,11 +229,11 @@ reap_check:	// the probe died: reclaim, respawn, then
 9:
 	ret
 
-zwait:			// slot 3 ZOMBIE within 100 ticks?
+swait:		// slot 3 in state %edi within 100 ticks?
 	movl ticks(%rip), %ecx	// -> %eax 1/0
 	addl $100, %ecx
 1:
-	cmpl $3, state + 12(%rip)
+	cmpl %edi, state + 12(%rip)
 	je 2f
 	hlt
 	cmpl %ecx, ticks(%rip)
@@ -341,6 +345,39 @@ sleep_check:	// task B parks between marks: WAITING
 	leaq s_slp(%rip), %rsi
 	jmp lprint
 
+ipc_check:	// a receiver parks in recv; ksend wakes
+	movl $3, %ebx	// it with the magic; it exits: reap
+	movq ucode_recv(%rip), %rbp	// and print. Slot 3
+	movl $0xcafe, %r13d		// is FREE here.
+	call mktask
+	cli
+	call slot_lock
+	movl $1, state + 12(%rip)	// READY
+	movl $0, slock(%rip)
+	sti
+	movl $4, %edi		// parked in recv?
+	call swait
+	testl %eax, %eax
+	jz 9f		// silent: smoke fails honestly
+	movl $3, %edi		// deliver the magic
+	movl $0xcafe, %esi
+	call ksend
+	testl %eax, %eax
+	jnz 9f
+	movl $3, %edi		// it got the value: exit(3)
+	call swait
+	testl %eax, %eax
+	jz 9f
+	call tlb_shoot		// flush + free, like phase 2
+	movl $3, %edi
+	call reap_free
+	testl %eax, %eax
+	jz 9f
+	leaq s_ipc(%rip), %rsi
+	jmp lprint
+9:
+	ret
+
 sched_start:
 	movl $1, sched_on(%rip)
 	ret
@@ -420,6 +457,7 @@ s_shoot:
 	.asciz "PYROXENE SHOOT OK\r\n"
 s_exit:	.asciz "PYROXENE EXIT OK\r\n"
 s_slp:	.asciz "PYROXENE SLEEP OK\r\n"
+s_ipc:	.asciz "PYROXENE IPC OK\r\n"
 
 	.section .data
 	.global sched_on, cur, task_sp, kstack, task_root
@@ -440,6 +478,10 @@ slock:	.long 0			// ZOMBIE; slock guards all
 	.global twake, wantw	// sleep: wake tick + the lazy
 twake:	.long 0, 0, 0, 0, 0, 0, 0	// park-me flag, per
 wantw:	.long 0, 0, 0, 0, 0, 0, 0	// slot (user.s writes)
+	.global mbox, mfull	// one-word IPC mailbox per
+	.balign 8		// slot (user.s writes, under
+mbox:	.quad 0, 0, 0, 0, 0, 0, 0	// slock)
+mfull:	.long 0, 0, 0, 0, 0, 0, 0
 	.global shoot_ack	// shoot_stub (irq.s) counts in
 shoot_ack:
 	.long 0

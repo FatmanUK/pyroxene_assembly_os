@@ -2,10 +2,11 @@
 // from the boot sector's GDT), per-CPU 64-bit TSSes (RSP0
 // for ring3->ring0 entry) and two syscall paths with one
 // ABI (nr %rax, arg %rdi; 1=getticks -> %rax, 2=mark(n),
-// 3=exit, 4=sleep(n) — both gate only: dying on the fast
-// path would leave this CPU's GS swapped, and sleep keeps
-// the one dispatch rule "state-changing syscalls use the
-// gate"; the fast path's dispatch falls through):
+// 3=exit, 4=sleep(n), 5=send(dst, val %rsi) -> 0/1,
+// 6=recv -> msg or 0 — 3-6 gate only: dying on the fast
+// path would leave this CPU's GS swapped, and the rest
+// keep the one dispatch rule "state-changing syscalls use
+// the gate"; the fast path's dispatch falls through):
 // the int $0x30 gate (CPU loads RSP0 from the TSS) and
 // the syscall/sysret fast path — STAR picks kernel CS
 // 0x08 and sysret CS/SS from base 0x10 (the GDT was laid
@@ -26,7 +27,7 @@
 	.section .text
 	.global user_init, sys_init, user_load, ufault
 	.global ucode, ucode_probe, ucode_exit, gdtr
-	.global ucode_sleep
+	.global ucode_sleep, ucode_recv, ksend
 	.global sys_fast_init, percpu
 
 user_init:
@@ -172,8 +173,18 @@ sys_entry:			// runs on the task's kernel
 	jmp udie		// exit: never returns
 5:
 	cmpq $4, %rax
-	jne 3f
+	jne 6f
 	call sys_sleep
+	jmp 3f
+6:
+	cmpq $5, %rax		// send: IRQs are off (gate)
+	jne 7f
+	call send_do
+	jmp 3f
+7:
+	cmpq $6, %rax
+	jne 3f
+	call sys_recv
 3:
 	popq %r11
 	popq %r10
@@ -204,6 +215,9 @@ user_load:			// task loops -> one pmm page
 	movq ucode(%rip), %rax
 	addq $(usleep - uloop), %rax
 	movq %rax, ucode_sleep(%rip)
+	movq ucode(%rip), %rax
+	addq $(urecv - uloop), %rax
+	movq %rax, ucode_recv(%rip)
 	popq %rsi
 	popq %rdi
 	ret
@@ -237,6 +251,16 @@ usleep:
 	movq $20, %rdi		// every state changer
 	int $0x30
 	jmp usleep
+urecv:
+	movq $6, %rax		// recv: 0 = nothing yet
+	int $0x30
+	testq %rax, %rax
+	jz urecv
+	cmpq %r12, %rax		// the seeded magic?
+	jne urecv
+	movq $3, %rax		// got it: die voluntarily
+	int $0x30
+	jmp urecv
 uloop_end:
 
 ufault:				// ring-3 fault: contain it —
@@ -274,6 +298,66 @@ sys_sleep:	// %rdi ticks: LAZY — store the wake tick
 	movl %eax, (%rdx,%rcx,4)
 	leaq wantw(%rip), %rax
 	movl $1, (%rax,%rcx,4)
+	ret
+
+send_do:	// %rdi slot 1-3, %rsi value -> %eax 0 ok
+		// / 1 err. IRQs must be off; takes slock.
+	call slot_lock
+	movl $1, %eax
+	cmpq $1, %rdi		// a user task slot?
+	jb 2f
+	cmpq $3, %rdi
+	ja 2f
+	leaq state(%rip), %rcx	// and a live one?
+	movl (%rcx,%rdi,4), %ecx
+	testl %ecx, %ecx	// FREE
+	jz 2f
+	cmpl $3, %ecx		// ZOMBIE
+	je 2f
+	leaq mfull(%rip), %rcx
+	cmpl $0, (%rcx,%rdi,4)	// still undelivered: busy
+	jne 2f
+	leaq mbox(%rip), %rdx
+	movq %rsi, (%rdx,%rdi,8)
+	movl $1, (%rcx,%rdi,4)
+	leaq twake(%rip), %rdx	// wake a parked receiver:
+	movl $0, (%rdx,%rdi,4)	// its WAITING expires now
+	xorl %eax, %eax
+2:
+	movl $0, slock(%rip)
+	ret
+
+ksend:		// %rdi slot, %rsi value -> %eax 0/1;
+	cli	// BSP main thread (shell / ipc_check)
+	call send_do
+	sti
+	ret
+
+sys_recv:	// -> %rax message, or 0 = nothing yet
+	movl $0xfee00020, %eax	// (the task parks at its
+	movq %rax, %rcx		// next tick; only send
+	movl (%rcx), %ecx	// wakes it)
+	shrl $24, %ecx
+	leaq cur(%rip), %rax	// this CPU's current slot
+	movl (%rax,%rcx,4), %ecx
+	call slot_lock		// IRQs are off (gate)
+	leaq mfull(%rip), %rdx
+	cmpl $0, (%rdx,%rcx,4)
+	je 1f
+	movl $0, (%rdx,%rcx,4)	// take the message
+	leaq wantw(%rip), %rax
+	movl $0, (%rax,%rcx,4)	// no stale park
+	leaq mbox(%rip), %rax
+	movq (%rax,%rcx,8), %rax
+	jmp 2f
+1:
+	leaq wantw(%rip), %rax	// park at the next tick
+	movl $1, (%rax,%rcx,4)
+	leaq twake(%rip), %rax
+	movl $-1, (%rax,%rcx,4)	// MAX: only send wakes
+	xorl %eax, %eax
+2:
+	movl $0, slock(%rip)
 	ret
 
 sys_mark:		// %rdi: 0 -> cnt_a, 1 -> cnt_b,
@@ -334,6 +418,8 @@ ucode_probe:
 ucode_exit:
 	.quad 0
 ucode_sleep:
+	.quad 0
+ucode_recv:
 	.quad 0
 
 	.section .data

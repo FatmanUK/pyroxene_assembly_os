@@ -9,13 +9,16 @@
 // other tasks keep running. ABI: nr x8, arg x0;
 // 1=getticks -> x0, 2=mark(n), 3=exit (the task dies via
 // udie), 4=sleep(n) (lazy: the task parks at its next
-// tick); syscalls clobber x9-x15.
+// tick), 5=send(dst, val x1) -> 0/1, 6=recv -> msg or 0
+// (lazy park, woken only by send); syscalls clobber
+// x9-x15.
 // mark increments cnt_a/cnt_b and prints the USER line
 // once both are nonzero.
 
 	.section .text
 	.global user_load, sys_call, ufault
 	.global ucode, ucode_probe, ucode_exit, ucode_sleep
+	.global ucode_recv, ksend
 
 user_load:			// task loops -> one pmm page
 	stp x29, x30, [sp, #-16]!
@@ -30,6 +33,9 @@ user_load:			// task loops -> one pmm page
 	str x10, [x9]
 	add x10, x0, #(usleep - uloop)
 	ldr x9, =ucode_sleep
+	str x10, [x9]
+	add x10, x0, #(urecv - uloop)
+	ldr x9, =ucode_recv
 	str x10, [x9]
 	mov x11, x0
 	ldr x9, =uloop
@@ -81,6 +87,15 @@ usleep:
 	mov x0, #20
 	svc #0
 	b usleep
+urecv:
+	mov x8, #6		// recv: 0 = nothing yet
+	svc #0
+	cbz x0, urecv
+	cmp x0, x19		// the seeded magic?
+	b.ne urecv
+	mov x8, #3		// got it: die voluntarily
+	svc #0
+	b urecv
 uloop_end:
 
 ufault:				// EL0 fault: contain it — the
@@ -122,6 +137,14 @@ sys_call:			// on the task's kernel stack
 	b.ne 4f
 	b sys_sleep
 4:
+	cmp x8, #5
+	b.ne 5f
+	b sys_send
+5:
+	cmp x8, #6
+	b.ne 6f
+	b sys_recv
+6:
 	eret
 
 sys_sleep:	// x0 ticks: LAZY — store the wake tick
@@ -137,6 +160,81 @@ sys_sleep:	// x0 ticks: LAZY — store the wake tick
 	ldr x9, =wantw
 	mov w10, #1
 	str w10, [x9, x12, lsl #2]
+	eret
+
+send_do:	// x0 slot 1-3, x1 value -> w0 0 ok / 1
+	stp x29, x30, [sp, #-16]!	// err. IRQs must be
+	mov x13, x0		// off; takes slock.
+	mov x14, x1
+	bl slot_lock
+	mov w0, #1
+	cmp x13, #1		// a user task slot?
+	b.lo 2f
+	cmp x13, #3
+	b.hi 2f
+	ldr x9, =state		// and a live one?
+	ldr w10, [x9, x13, lsl #2]
+	cbz w10, 2f		// FREE
+	cmp w10, #3		// ZOMBIE
+	b.eq 2f
+	ldr x9, =mfull
+	ldr w10, [x9, x13, lsl #2]
+	cbnz w10, 2f		// still undelivered: busy
+	ldr x11, =mbox
+	str x14, [x11, x13, lsl #3]
+	mov w10, #1
+	str w10, [x9, x13, lsl #2]
+	ldr x9, =twake		// wake a parked receiver:
+	str xzr, [x9, x13, lsl #3]	// its WAITING
+	mov w0, #0		// expires now
+2:
+	ldr x9, =slock
+	stlr wzr, [x9]
+	ldp x29, x30, [sp], #16
+	ret
+
+ksend:		// x0 slot, x1 value -> w0 0/1; BSP main
+	stp x29, x30, [sp, #-16]!	// thread (shell /
+	msr daifset, #2			// ipc_check)
+	bl send_do
+	msr daifclr, #2
+	ldp x29, x30, [sp], #16
+	ret
+
+sys_send:	// x0 dst, x1 value -> w0 (IRQs masked)
+	stp x29, x30, [sp, #-16]!
+	bl send_do
+	ldp x29, x30, [sp], #16
+	eret
+
+sys_recv:	// -> x0 message, or 0 = nothing yet (the
+	stp x29, x30, [sp, #-16]!	// task parks at its
+	mrs x12, mpidr_el1	// next tick; only send
+	and x12, x12, #0xff	// wakes it)
+	ldr x9, =cur
+	ldr w12, [x9, x12, lsl #2]
+	bl slot_lock		// IRQs are masked (svc)
+	ldr x9, =mfull
+	ldr w10, [x9, x12, lsl #2]
+	cbz w10, 1f
+	str wzr, [x9, x12, lsl #2]	// take the message
+	ldr x9, =wantw
+	str wzr, [x9, x12, lsl #2]	// no stale park
+	ldr x9, =mbox
+	ldr x0, [x9, x12, lsl #3]
+	b 2f
+1:
+	ldr x9, =wantw		// park at the next tick
+	mov w10, #1
+	str w10, [x9, x12, lsl #2]
+	ldr x9, =twake
+	mov x10, #-1		// MAX: only send wakes
+	str x10, [x9, x12, lsl #3]
+	mov x0, #0
+2:
+	ldr x9, =slock
+	stlr wzr, [x9]
+	ldp x29, x30, [sp], #16
 	eret
 
 sys_mark:		// x0: 0 -> cnt_a, 1 -> cnt_b,
@@ -200,6 +298,8 @@ ucode_probe:
 ucode_exit:
 	.quad 0
 ucode_sleep:
+	.quad 0
+ucode_recv:
 	.quad 0
 umsg:	.long 0
 isolf:	.long 0

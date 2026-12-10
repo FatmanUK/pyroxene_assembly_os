@@ -33,8 +33,9 @@ _start:
 	call mp_check		// user code on every CPU
 	call reap_check		// the dead probe: reclaim +
 	call sleep_check	// respawn; then task B seen
-	call shell_run		// parked. shell_run never
-1:				// returns; its 'trap' command
+	call ipc_check		// parked; then a recv task
+	call shell_run		// woken by ksend. shell_run
+1:				// never returns; its 'trap'
 	hlt			// raises the deliberate
 	jmp 1b			// breakpoint
 

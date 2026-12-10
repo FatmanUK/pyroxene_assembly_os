@@ -242,6 +242,25 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   stale flag rides onto a respawned rider. sleep_check
   polls state[2]==WAITING -> PYROXENE SLEEP OK (task B
   runs mark-then-sleep(20)).
+- IPC (M35, syscalls 5 send/6 recv, gate/svc only): ONE
+  word + full flag per slot (mbox/mfull, cleared in
+  mktask). recv canNOT block in the handler — the parked
+  frame is the TICK frame (resume point = wherever the
+  tick landed), so a handler can't deliver a value into
+  it: recv returns the word or 0 and arms the park
+  (wantw=1, twake=MAX) only when empty; user code loops
+  on 0 (messages are nonzero by convention). send stores
+  the word and wakes by twake[dst]=0 — the pick scan's
+  expiry promotion IS the wakeup. THE RULE: both ends
+  take slot_lock (IRQs already off in gate/svc), or a
+  send between recv's empty-check and its twake=MAX
+  write is a lost wakeup. ksend = the same locked body
+  for the BSP main thread (shell `send`, ipc_check).
+  ipc_check (after sleep_check; slot 3 is FREE again)
+  parks a urecv task, ksends a magic it compares against
+  its seed, and reaps its voluntary exit -> IPC OK; prove
+  also asserts exactly ONE of three shell sends (ok,
+  busy, bad slot) says SENT.
 - llvm-objcopy -O binary does not materialise trailing
   .bss: anything in .bss (IDT, stacks) is NOT zeroed at
   load — initialise it at runtime before use. Zero-init

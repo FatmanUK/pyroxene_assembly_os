@@ -23,19 +23,18 @@ context.
 
 ## State at last update
 
-- Storage track complete (2026-12-10), gated green at
-  every step (smoke 4 boots asserting BLK capacity,
-  DISK OK and FS OK; prove 26 PASS lines incl. the
-  read-0 roundtrip, the past-capacity DISK ERR negative,
-  ls/cat roundtrips and the missing-name negative):
-  M32 virtio-blk discovery `25a07f6`, M33 polled legacy
-  virtqueue reads `1ab8ed9`, M34 ustar read-only FS +
-  shell ls/cat (the commit carrying this update).
-  M27-31 are pushed through `f86fe20`; M32-34 are NOT
-  pushed yet.
-- No live plan: next milestones come from the pool in
-  `~/.claude/plans/pyroxene.md` (deferred kernel-plumbing
-  track: IPC over WAITING, interrupt-driven UART RX,
-  wall-clock time; amd64 PCID and board bring-up wait on
-  hardware; keep growing prove).
+- Kernel plumbing track in progress (planned with the
+  user 2026-12-10; live plan `~/.claude/plans/
+  pyroxene.md`): M35 IPC send/recv over WAITING (the
+  commit carrying this update — one-word locked mailbox
+  per slot, try-and-park recv, send wakes via twake=0;
+  IPC OK on every boot, shell `send` with busy/bad-slot
+  refusal proven). Next: M36 interrupt-driven UART RX,
+  M37 wall-clock time + shell `date` (full designs in
+  the plan file).
+- Gate at this commit: smoke 4/4 boots, prove exit 0
+  with 26 PASS lines.
+- Storage track (M32 `25a07f6`, M33 `1ab8ed9`, M34
+  `b6efc7f`) landed before this. M27-31 are pushed
+  through `f86fe20`; M32 onward NOT pushed yet.
 - Working tree at commit: clean.

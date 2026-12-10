@@ -24,6 +24,7 @@ BASE=("PYROXENE MEM" "PYROXENE VM OK" "REUSE OK" \
 	"PYROXENE ISOL OK" "PYROXENE SCHED OK" \
 	"PYROXENE REAP OK" "PYROXENE RESPAWN OK" \
 	"PYROXENE EXIT OK" "PYROXENE SLEEP OK" \
+	"PYROXENE IPC OK" \
 	"PYROXENE DISK OK" "PYROXENE FS OK" \
 	"pyx>" "PYROXENE TRAP")
 
@@ -241,6 +242,12 @@ feed_props() {
 	sleep 0.3
 	printf 'cat nosuch\r'
 	sleep 0.3
+	printf 'send 1 5\r'
+	sleep 0.3
+	printf 'send 1 6\r'
+	sleep 0.3
+	printf 'send 9 1\r'
+	sleep 0.3
 	printf 'trap\r'
 }
 
@@ -292,14 +299,20 @@ props() {
 	# file's ustar name ("boot.txt" read back LE), and a
 	# read past the capacity must fail, not hang or lie;
 	# fs: ls lists both files with exact sizes, cat
-	# round-trips hello.txt, a missing name answers ?
+	# round-trips hello.txt, a missing name answers ?;
+	# ipc: of three sends (ok, mailbox busy, bad slot)
+	# exactly the first may say SENT
 	local d
 	for d in props-amd64 props-arm64; do
+		[ "$(grep -ac 'PYROXENE SENT' \
+			"$out/$d.log")" = 1 ] || \
+			bad "$d: busy/bad send not refused"
 		chk $d "PYROXENE READ 7478742e746f6f62" \
 			"PYROXENE DISK ERR" \
 			"boot.txt 000000000000000f" \
 			"hello.txt 000000000000001e" \
 			"Hello from the Pyroxene disk." \
+			"PYROXENE SENT" \
 			"^?"
 	done
 	# amd64 roundtrip at 5 GiB (-m 6G: RAM 4-10 GiB)

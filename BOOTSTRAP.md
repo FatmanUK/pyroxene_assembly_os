@@ -6,20 +6,37 @@ Goal: a bare-metal assembly OS booting on amd64 and arm64
 (32-bit x86 dropped in M22), developed against QEMU, later
 real hardware via IP-KVM.
 
-Storage track COMPLETE (planned and landed 2026-12-10):
-M32 discovery, M33 virtqueue reads, M34 ustar read-only
-FS with shell ls/cat. Next milestones to be decided
-(candidate pool: the deferred kernel-plumbing track —
-IPC over WAITING, interrupt-driven UART RX, wall-clock
-time; amd64 PCID and board bring-up wait on hardware;
-grow `make prove` with every feature). Pool unchanged: amd64 PCID and board
-bring-up wait on hardware; grow `make prove` with every
-feature.
+Kernel plumbing track IN PROGRESS (planned 2026-12-10,
+live plan: `~/.claude/plans/pyroxene.md`): M35 IPC
+send/recv over WAITING (landed), M36 interrupt-driven
+UART RX, M37 wall-clock time + shell `date`. Pool
+unchanged: storage follow-ons (writes, modern virtio,
+real-hardware disk), amd64 PCID and board bring-up wait
+on hardware; grow `make prove` with every feature.
 
 ## 2. State of Play
 
 Scaffold landed and smoke-tested (2026-12-07):
 
+- Milestone 35 (2026-12-10): IPC — syscalls 5 send(dst,
+  val; second arg %rsi/x1) and 6 recv, gate/svc only.
+  One word + full flag per slot (mbox/mfull in sched.s,
+  cleared in mktask). recv is try-and-park: the parked
+  frame is the TICK frame, so a handler cannot deliver a
+  return value into it — recv returns the word or 0 and
+  arms wantw=1/twake=MAX only when empty; user code
+  loops (messages nonzero by convention). send stores
+  the word and wakes by twake[dst]=0: the pick scan's
+  expiry promotion IS the wakeup. Both ends under
+  slot_lock or a send between recv's empty-check and the
+  twake=MAX write is a LOST WAKEUP. ksend = same locked
+  body for the BSP main thread; shell `send <slot> <v>`
+  (SENT, or "?" for bad/dead/busy). zwait generalised to
+  swait(state). ipc_check: urecv task in slot 3 parks,
+  ksend delivers 0xcafe, blob compares against its seed
+  and exits, reap balances -> IPC OK (a third lifecycle
+  pass). prove: exactly ONE of three sends (ok, busy,
+  bad slot) may say SENT.
 - Milestone 34 (2026-12-10): ustar read-only filesystem
   (fs.s per arch) over blk_read: sequential header walk
   (name asciz at 0, octal size at 124, "ustar" at 257,
@@ -344,8 +361,22 @@ Scaffold landed and smoke-tested (2026-12-07):
 - ustar header walk, octal parse, bounded cat:
   `fs_hdr`/`fs_size`/`cmd_ls`/`cmd_cat` in
   `arch/<arch>/fs.s`.
+- locked mailbox send/try-and-park recv (the lost-wakeup
+  discipline): `send_do`/`sys_recv`/`ksend` in
+  `arch/<arch>/user.s`, checked by `ipc_check`
+  (`sched.s`).
 
 ## 5. Tested & Passing Status Confirmation
+
+`./scripts/smoke.sh` and `./scripts/prove.sh` on
+2026-12-10 (milestone 35): all four boots additionally
+assert "PYROXENE IPC OK" (a receiver task parked in
+recv, woken by ksend with a magic it checks against its
+seed, exits and reaps clean — the slot's third
+lifecycle pass in one boot); prove exits 0 with 26 PASS
+lines, the props runs now also asserting "PYROXENE
+SENT" with exactly ONE of three sends (ok, mailbox
+busy, bad slot) accepted. Prior record:
 
 `make smoke` and `make prove` on 2026-12-10 (milestone
 34): all four boots additionally assert
