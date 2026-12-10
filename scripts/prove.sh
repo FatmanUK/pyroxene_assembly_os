@@ -48,6 +48,17 @@ static_checks() {
 		grep -q 'Subsystem.*EFI_APPLICATION' "$out/pe" \
 			|| bad "$f: not an EFI application"
 	done
+	# the data disk: a real ustar archive, sector-sized
+	for f in build/amd64/fs.img build/arm64/fs.img; do
+		tar -tf "$f" > "$out/tar" 2>&1 || \
+			bad "$f: not a tar archive"
+		grep -qx 'boot.txt' "$out/tar" || \
+			bad "$f: boot.txt missing"
+		grep -qx 'hello.txt' "$out/tar" || \
+			bad "$f: hello.txt missing"
+		[ $(( $(st $f) % 512 )) = 0 ] || \
+			bad "$f: not sector-sized"
+	done
 	# style: <=70 columns at 8-char tabs; string lines and
 	# comment-only lines are exempt (RULES.md)
 	viol=$(for f in arch/*/*.s arch/*.ld; do
@@ -109,23 +120,30 @@ chk() {			# chk NAME WANT... against its log
 	fi
 }
 
+# the virtio data disk rides on every boot
+V_AMD="-drive format=raw,file=build/amd64/fs.img,if=none,id=fs0 \
+	-device virtio-blk-pci,drive=fs0"
+V_A64="-drive format=raw,file=build/arm64/fs.img,if=none,id=fs0 \
+	-device virtio-blk-device,drive=fs0"
+
 Q_A64="qemu-system-x86_64 -display none -serial stdio \
-	-no-reboot -drive format=raw,file=build/amd64/os.img"
+	-no-reboot -drive format=raw,file=build/amd64/os.img \
+	$V_AMD"
 Q_ARM="qemu-system-aarch64 -M virt -cpu cortex-a57 \
 	-display none -serial stdio \
-	-kernel build/arm64/kernel.bin"
+	-kernel build/arm64/kernel.bin $V_A64"
 Q_ARM3="qemu-system-aarch64 -M virt,gic-version=3 \
 	-cpu cortex-a57 -display none -serial stdio \
-	-kernel build/arm64/kernel.bin"
+	-kernel build/arm64/kernel.bin $V_A64"
 Q_UA64="qemu-system-x86_64 -display none -serial stdio \
 	-no-reboot -drive \
 	if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
 	-drive if=pflash,format=raw,file=build/amd64/OVMF_VARS.fd \
-	-drive format=raw,file=fat:rw:build/amd64/esp"
+	-drive format=raw,file=fat:rw:build/amd64/esp $V_AMD"
 Q_UARM="qemu-system-aarch64 -M virt,acpi=off -cpu cortex-a57 \
 	-display none -serial stdio \
 	-bios /usr/share/qemu-efi-aarch64/QEMU_EFI.fd \
-	-drive format=raw,file=fat:rw:build/arm64/esp"
+	-drive format=raw,file=fat:rw:build/arm64/esp $V_A64"
 
 # each CPU-count array also asserts the discovery line
 MP4=("PYROXENE CPUS 4" "PYROXENE SMP x4 OK" \
@@ -134,18 +152,24 @@ MP2=("PYROXENE CPUS 2" "PYROXENE SMP x2 OK" \
 	"PYROXENE MP x2 OK")
 MP1=("PYROXENE CPUS 1" "PYROXENE SMP x1 OK" \
 	"PYROXENE MP x1 OK")
+# the virtio disk's exact capacity, computed per image
+blkline() { printf 'PYROXENE BLK %016x' \
+	$(( $(stat -c %s "$1") / 512 )); }
 # amd64 asserts the reaper's shootdown full ack alongside
 # the PGE line.
-AMD=("PYROXENE TLB PGE OK" "PYROXENE SHOOT OK")
+AMD=("PYROXENE TLB PGE OK" "PYROXENE SHOOT OK" \
+	"$(blkline build/amd64/fs.img)")
 # arm64 asserts the DTB discovery with QEMU virt's exact
 # values alongside the ASID line.
 A64=("PYROXENE TLB ASID OK" \
 	"PYROXENE DTB UART base=0000000009000000 clk=00000000016e3600" \
-	"PYROXENE DTB GIC d=0000000008000000 c=0000000008010000")
+	"PYROXENE DTB GIC d=0000000008000000 c=0000000008010000" \
+	"$(blkline build/arm64/fs.img)")
 # gic-version=3: the r= line proves the sysreg path ran
 A643=("PYROXENE TLB ASID OK" \
 	"PYROXENE DTB UART base=0000000009000000 clk=00000000016e3600" \
-	"PYROXENE DTB GIC d=0000000008000000 r=00000000080a0000")
+	"PYROXENE DTB GIC d=0000000008000000 r=00000000080a0000" \
+	"$(blkline build/arm64/fs.img)")
 
 matrix() {
 	local m

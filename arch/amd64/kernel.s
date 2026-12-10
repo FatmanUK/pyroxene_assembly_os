@@ -23,6 +23,7 @@ _start:
 	call user_load		// user code page (needs pmm)
 	call irq_init
 	call irq_wait
+	call blk_init		// virtio disk (PCI scan)
 	call smp_init		// APs up (needs ticks + pmm)
 	call sched_init
 	call sched_start

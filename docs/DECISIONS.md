@@ -157,6 +157,31 @@ this way. Append to it whenever a new decision is made.
   Both run on the BSP main thread, keeping the pmm
   single-caller contract without any new locking.
 
+## Storage (M32-)
+
+- **Legacy virtio transports, deliberately**: the amd64
+  driver speaks the transitional device's BAR0 I/O-port
+  register block and arm64 speaks virtio-mmio Version 1 —
+  both are QEMU 8.2 defaults, and the legacy register
+  model is a fraction of modern virtio 1.0 (no capability
+  walk, no 64-bit queue registers). Modern support is
+  pooled as hardware-era work if a real board needs it.
+- **The data disk rides on every boot** (all four smoke
+  boots, the whole prove matrix, the run targets): a
+  storage regression cannot hide in an untested path, and
+  the capacity line is asserted with the image's exact
+  sector count.
+- **Discovery lives with each arch's discovery layer**:
+  the PCI scan is its own pci.s (mirroring acpi.s), the
+  virtio-mmio probe is an fdt_early walk — device absent
+  (base/port 0) degrades to a bootable no-disk config,
+  same policy as every other discovered value.
+- **The disk image is a reproducible ustar archive**
+  (fixed owner/mtime tar of `fs/`): the FS milestone's
+  format was chosen by the user for its trivial,
+  sector-aligned on-disk layout; building it needs no
+  tooling beyond tar.
+
 ## Testing philosophy
 
 - **Every feature lands with a proof line** ("PYROXENE

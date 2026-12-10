@@ -70,6 +70,11 @@ the smoke test on every run:
   woken, up to 3 secondaries; `CPUS <n>` is asserted at
   every -smp count and secondaries take their own timers
   and schedule.
+- **Storage**: a virtio-blk data disk rides on every boot
+  and is discovered at runtime — a PCI bus-0 scan for the
+  transitional device on amd64, a probe of the DTB's
+  `virtio,mmio` transports on arm64 — and its capacity is
+  printed and asserted (`BLK <sectors>`).
 - **Shell**: polled serial monitor (`help ticks mem peek
   poke ps kill spawn trap`) with task control — `kill`
   reaps a running task through the same freeing path as

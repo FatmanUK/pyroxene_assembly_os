@@ -23,13 +23,16 @@ context.
 
 ## State at last update
 
-- M27-31 complete (2026-12-09), gated green (smoke 4
-  boots, prove 24 PASS lines), pushed to origin: M27
-  GICv3 `efd0c67`, M28 CPU discovery `401b7d9`, docs
-  `1a99240`, M29 sleep/WAITING `33d5ce9`, M30 shell
-  ps/kill/spawn `8a5e64e`, M31 records (the commit
-  carrying this update).
-- No live plan: the next milestones come from the pool
-  in `~/.claude/plans/pyroxene.md` (amd64 PCID on real
-  hardware, IP-KVM board bring-up, keep growing prove).
-- Working tree: clean.
+- M32 complete (2026-12-10), gated green (smoke 4 boots
+  with the new BLK capacity assert, prove 24 PASS lines +
+  ustar static proofs): virtio-blk discovery — amd64 PCI
+  bus-0 scan (transitional 1af4:1001, BAR0 I/O base),
+  arm64 fdt_early probe of the "virtio,mmio" nodes; the
+  ustar data disk rides on every QEMU invocation. The
+  commit carrying this update is the M32 commit; M27-31
+  are pushed through `f86fe20`.
+- Live plan: storage track in `~/.claude/plans/pyroxene.md`
+  — next M33 virtio-blk reads (legacy split virtqueue,
+  polled, dc civac on arm64), then M34 ustar read-only FS
+  + shell ls/cat.
+- Working tree at commit: clean.

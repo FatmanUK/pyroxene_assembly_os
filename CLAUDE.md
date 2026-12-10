@@ -276,6 +276,21 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   writing cntp_tval_el0 each tick; never EOI INTID 1023.
   The vector-table IRQ slots (0x080/0x280) branch to
   irq_handler, the rest to trap_common.
+- virtio (M32): QEMU 8.2 exposes the LEGACY interfaces by
+  default — virtio-blk-pci is transitional (BAR0 is the
+  legacy I/O-port register block) and virt's virtio-mmio
+  is Version 1. THE TRAP: the transitional PCI device ID
+  is 0x1000 + virtio-ID - 1, so virtio-blk is 1af4:1001
+  (0x1000 is the NET device — a scan matching 0x1000 finds
+  nothing and fails silently). arm64 probes every
+  "virtio,mmio" DTB node (most are empty: DeviceID 0) for
+  DeviceID 2 inside fdt_early — MMIO reads are safe there
+  (MMU off; GiB 0 is device once it is on). virtio_blk/
+  blk_io of 0 = no disk, blk_init silently skips (ELF
+  debug boots). The fs.img data disk (reproducible ustar,
+  Makefile) is attached to EVERY QEMU invocation (run
+  targets, smoke, prove); it carries no 0x55AA so SeaBIOS/
+  OVMF fall through to the real boot disk.
 - Makefile trap: an inline comment after a variable value
   embeds trailing whitespace in the value — keep comments on
   their own line.

@@ -90,6 +90,7 @@ entry:
 	bl user_load		// user code page (needs pmm)
 	bl irq_init
 	bl irq_wait
+	bl blk_init		// virtio disk (DTB-probed)
 	bl smp_init		// secondaries up (PSCI)
 	bl sched_init
 	bl sched_start

@@ -23,6 +23,14 @@ ARM64_MACH	:= -M virt -cpu cortex-a57 -smp 4
 ARM64_UMACH	:= -M virt,acpi=off -cpu cortex-a57 -smp 4
 AMD64_SMP	:= -smp 4
 
+# The virtio-blk data disk, attached to every boot.
+VBLK_amd64	= -drive \
+	format=raw,file=$(B)/amd64/fs.img,if=none,id=fs0 \
+	-device virtio-blk-pci,drive=fs0
+VBLK_arm64	= -drive \
+	format=raw,file=$(B)/arm64/fs.img,if=none,id=fs0 \
+	-device virtio-blk-device,drive=fs0
+
 OVMF_CODE	:= /usr/share/OVMF/OVMF_CODE_4M.fd
 OVMF_VARS	:= /usr/share/OVMF/OVMF_VARS_4M.fd
 AAVMF		:= /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
@@ -45,19 +53,20 @@ KBASE_arm64	:= 0x40080000
 
 all: amd64 arm64 uefi-amd64 uefi-arm64
 
-amd64: $(B)/amd64/os.img
-arm64: $(B)/arm64/kernel.bin
+amd64: $(B)/amd64/os.img $(B)/amd64/fs.img
+arm64: $(B)/arm64/kernel.bin $(B)/arm64/fs.img
 
 uefi-amd64: $(B)/amd64/esp/EFI/BOOT/BOOTX64.EFI \
-	$(B)/amd64/OVMF_VARS.fd
-uefi-arm64: $(B)/arm64/esp/EFI/BOOT/BOOTAA64.EFI
+	$(B)/amd64/OVMF_VARS.fd $(B)/amd64/fs.img
+uefi-arm64: $(B)/arm64/esp/EFI/BOOT/BOOTAA64.EFI \
+	$(B)/arm64/fs.img
 
 # ---------------- unified rules ---------------------------
 
 # Kernel objects, linked in order: entry object first so
 # _start lands at KBASE for the flattened BIOS path.
 KOBJS	:= kernel.o console.o trap.o mem.o vm.o pmm.o \
-	irq.o sched.o shell.o user.o smp.o
+	irq.o sched.o shell.o user.o smp.o blk.o
 
 $(B)/%.o: arch/%.s
 	@mkdir -p $(@D)
@@ -72,7 +81,7 @@ $(B)/%/boot.elf: $(B)/%/boot.o arch/boot.ld
 # its own objects (amd64 acpi.o, arm64 fdt.o) — a pattern
 # rule cannot keep both properties.
 $(B)/amd64/kernel.elf: \
-		$(addprefix $(B)/amd64/,$(KOBJS) acpi.o) \
+		$(addprefix $(B)/amd64/,$(KOBJS) acpi.o pci.o) \
 		arch/kernel.ld
 	$(LLD) --defsym KBASE=$(KBASE_amd64) \
 		-T arch/kernel.ld -o $@ $(filter %.o,$^)
@@ -124,26 +133,39 @@ $(B)/%/os.img: $(B)/%/boot.bin $(B)/%/kernel.bin
 	cat $^ > $@
 	truncate -s $(IMGSZ) $@
 
+# The virtio data disk: a reproducible ustar archive of
+# fs/ (fixed owner/mtime). Same content for both arches.
+FSFILES	:= $(sort $(notdir $(wildcard fs/*)))
+
+$(B)/%/fs.img: $(addprefix fs/,$(FSFILES))
+	@mkdir -p $(@D)
+	tar --format=ustar --owner=0 --group=0 \
+		--numeric-owner --mtime=@0 \
+		-cf $@ -C fs $(FSFILES)
+
 # ---------------- run / test ------------------------------
 
 run-amd64: amd64
 	$(QEMU_AMD64) -drive format=raw,file=$(B)/amd64/os.img \
-		$(AMD64_SMP) $(QFLAGS)
+		$(AMD64_SMP) $(QFLAGS) $(VBLK_amd64)
 
 run-arm64: arm64
 	$(QEMU_ARM64) $(ARM64_MACH) \
-		-kernel $(B)/arm64/kernel.bin $(QFLAGS)
+		-kernel $(B)/arm64/kernel.bin $(QFLAGS) \
+		$(VBLK_arm64)
 
 run-uefi-amd64: uefi-amd64
 	$(QEMU_AMD64) $(AMD64_SMP) $(QFLAGS) \
 		-drive if=pflash,format=raw,readonly=on,file=$(OVMF_CODE) \
 		-drive if=pflash,format=raw,file=$(B)/amd64/OVMF_VARS.fd \
-		-drive format=raw,file=fat:rw:$(B)/amd64/esp
+		-drive format=raw,file=fat:rw:$(B)/amd64/esp \
+		$(VBLK_amd64)
 
 run-uefi-arm64: uefi-arm64
 	$(QEMU_ARM64) $(ARM64_UMACH) $(QFLAGS) \
 		-bios $(AAVMF) \
-		-drive format=raw,file=fat:rw:$(B)/arm64/esp
+		-drive format=raw,file=fat:rw:$(B)/arm64/esp \
+		$(VBLK_arm64)
 
 smoke: all
 	./scripts/smoke.sh

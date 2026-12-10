@@ -6,16 +6,30 @@ Goal: a bare-metal assembly OS booting on amd64 and arm64
 (32-bit x86 dropped in M22), developed against QEMU, later
 real hardware via IP-KVM.
 
-Next milestone to be decided (candidate pool: amd64 PCID
-when real hardware arrives — QEMU TCG has no PCID/INVPCID;
-board bring-up when the IP-KVM rig lands —
-docs/HARDWARE.md is the checklist; grow `make prove` with
-every feature. GICv3 left the pool in M27).
+Storage track underway (plan of 2026-12-10): M32 (virtio
+disk discovery) landed; next M33 virtio-blk reads (legacy
+split virtqueue, polled), then M34 ustar read-only FS +
+shell ls/cat. Pool unchanged: amd64 PCID and board
+bring-up wait on hardware; grow `make prove` with every
+feature.
 
 ## 2. State of Play
 
 Scaffold landed and smoke-tested (2026-12-07):
 
+- Milestone 32 (2026-12-10): virtio-blk discovery. A
+  reproducible ustar data disk (fs/ tarred with fixed
+  owner/mtime) attached to every QEMU invocation; amd64
+  pci.s scans bus 0 for the TRANSITIONAL device —
+  1af4:1001, not 0x1000 (that is net: legacy IDs are
+  0x1000 + virtio-ID - 1) — enables I/O + bus mastering
+  and keeps BAR0's port base; arm64 probes every
+  "virtio,mmio" DTB node in fdt_early (empty transports
+  answer DeviceID 0) for DeviceID 2. Both reset the
+  device, set ACKNOWLEDGE|DRIVER, accept no features and
+  print "PYROXENE BLK <sectors>", asserted with the
+  image's exact size on all four smoke boots and the
+  prove matrix (plus a static tar-parses proof).
 - Milestones 27-31 (2026-12-09): GICv3 system-register CPU
   interface — the DTB picks v2/v3 at runtime ("arm,gic-v3"
   reg = GICD + GICR at +16; per-CPU redistributor frames
@@ -279,8 +293,21 @@ Scaffold landed and smoke-tested (2026-12-07):
 - Shell command table dispatch + kill/spawn:
   `arch/<arch>/shell.s` (ctab; kill_wait's bounded
   READY/WAITING -> ZOMBIE flip).
+- PCI config mechanism #1 access + bus-0 scan:
+  `pci_rd`/`pci_wr`/`pci_init` in `arch/amd64/pci.s`.
+- virtio-mmio transport probe over the DTB:
+  `fdt_virtio`/`vio_node` in `arch/arm64/fdt.s`.
+- Legacy virtio status/feature/config bring-up:
+  `blk_init` in `arch/<arch>/blk.s`.
 
 ## 5. Tested & Passing Status Confirmation
+
+`make smoke` and `make prove` on 2026-12-10 (milestone
+32): all four boots additionally assert
+"PYROXENE BLK 0000000000000014" (the data disk's exact
+capacity) with the virtio disk attached everywhere;
+prove exits 0 with 24 PASS lines (static checks grew the
+ustar proofs). Prior full-detail record:
 
 `make smoke` on 2026-12-09 (milestone 30): PASS amd64,
 arm64, uefi-amd64, uefi-arm64 — each asserts banner, MEM

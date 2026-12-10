@@ -17,7 +17,7 @@
 	.section .text
 	.global fdt_early, fdt_report, uart_base, uart_clk
 	.global gicd_base, gicc_base, gicr_base, gic_v3
-	.global psci_smc, cpu_ids, cpu_total
+	.global psci_smc, cpu_ids, cpu_total, virtio_blk
 
 	.set T_BEGIN, 1
 	.set T_END, 2
@@ -49,6 +49,7 @@ fdt_early:
 	bl fdt_gic
 	bl fdt_psci
 	bl fdt_cpus
+	bl fdt_virtio
 9:
 	ldp x29, x30, [sp], #16
 	ret
@@ -236,6 +237,80 @@ cpu_node:	// x0 node -> x0 MPIDR + w1 1, or w1 0
 	b 9f
 8:
 	mov w1, #0
+9:
+	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+fdt_virtio:	// probe every "virtio,mmio" node for the
+	stp x29, x30, [sp, #-16]!	// block device
+	stp x20, x21, [sp, #-16]!
+	ldr x20, =fdt_struct
+	ldr x20, [x20]
+1:
+	ldr w9, [x20], #4
+	rev w9, w9
+	cmp w9, #T_BEGIN
+	b.eq 2f
+	cmp w9, #T_PROP
+	b.eq 3f
+	cmp w9, #T_STOP
+	b.ne 1b
+	b 9f
+2:
+	ldrb w9, [x20], #1	// skip the node name
+	cbnz w9, 2b
+	add x20, x20, #3
+	and x20, x20, #~3
+	mov x0, x20		// the node's handle
+	bl vio_node
+	b 1b
+3:
+	ldr w21, [x20], #4	// skip the prop: len,
+	rev w21, w21		// nameoff, value, align
+	add x20, x20, x21
+	add x20, x20, #7
+	and x20, x20, #~3
+	b 1b
+9:
+	ldp x20, x21, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+vio_node:	// x0 node: a "virtio,mmio" transport whose
+		// device answers magic / Version 1 /
+		// DeviceID 2 (block) stores its base. MMIO
+		// reads are fine here: fdt_early runs MMU-off
+		// and GiB 0 is device-mapped once it is on.
+	stp x29, x30, [sp, #-16]!
+	stp x19, x20, [sp, #-16]!
+	mov x19, x0
+	ldr x1, =p_compat
+	bl fdt_prop
+	cbz x0, 9f
+	ldr x2, =c_vio
+	bl fdt_clist
+	cbz w0, 9f
+	mov x0, x19
+	ldr x1, =p_reg
+	bl fdt_prop
+	cbz x0, 9f
+	cmp x1, #8		// u64 base (2 address cells)
+	b.lo 9f
+	ldr x9, [x0]
+	rev x9, x9
+	ldr w10, [x9]		// MagicValue "virt"
+	ldr w11, =0x74726976
+	cmp w10, w11
+	b.ne 9f
+	ldr w10, [x9, #4]	// Version 1 = legacy MMIO
+	cmp w10, #1
+	b.ne 9f
+	ldr w10, [x9, #8]	// DeviceID 2 = block
+	cmp w10, #2
+	b.ne 9f
+	ldr x10, =virtio_blk
+	str x9, [x10]
 9:
 	ldp x19, x20, [sp], #16
 	ldp x29, x30, [sp], #16
@@ -495,6 +570,7 @@ p_clkfreq:
 	.asciz "clock-frequency"
 p_phandle:
 	.asciz "phandle"
+c_vio:	.asciz "virtio,mmio"
 c_gic:	.asciz "arm,cortex-a15-gic"
 c_gicv3:
 	.asciz "arm,gic-v3"
@@ -533,6 +609,9 @@ gicr_base:
 gic_v3:	.long 0			// default: the v2 MMIO path
 psci_smc:
 	.long 0			// 0 = hvc conduit
+	.balign 8
+virtio_blk:
+	.quad 0			// 0 = no block device found
 	.balign 8
 cpu_ids:
 	.quad 0, 1, 2, 3	// MPIDRs; QEMU defaults so a

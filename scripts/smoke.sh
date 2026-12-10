@@ -59,27 +59,37 @@ check() {
 	fi
 }
 
+# the virtio disk's exact capacity, computed per image
+blk() { printf 'PYROXENE BLK %016x' \
+	$(( $(stat -c %s "$1") / 512 )); }
+VBLK_AMD="-drive format=raw,file=build/amd64/fs.img,if=none,id=fs0"
+VBLK_AMD="$VBLK_AMD -device virtio-blk-pci,drive=fs0"
+VBLK_A64="-drive format=raw,file=build/arm64/fs.img,if=none,id=fs0"
+VBLK_A64="$VBLK_A64 -device virtio-blk-device,drive=fs0"
+
 MP4=("PYROXENE SMP x4 OK" "PYROXENE MP x4 OK")
 # amd64 asserts the reaper's shootdown full ack alongside
 # the PGE line.
 AMD=("PYROXENE TLB PGE OK" "PYROXENE SHOOT OK" \
-	"PYROXENE CPUS 4")
+	"PYROXENE CPUS 4" "$(blk build/amd64/fs.img)")
 # arm64 asserts the DTB discovery with QEMU virt's exact
 # values alongside the ASID line.
 A64=("PYROXENE TLB ASID OK" "PYROXENE CPUS 4" \
 	"PYROXENE DTB UART base=0000000009000000 clk=00000000016e3600" \
-	"PYROXENE DTB GIC d=0000000008000000 c=0000000008010000")
+	"PYROXENE DTB GIC d=0000000008000000 c=0000000008010000" \
+	"$(blk build/arm64/fs.img)")
 
 WANTS=("${BASE[@]}" "${MP4[@]}" "${AMD[@]}")
 check amd64 "PYROXENE AMD64 BOOT OK" \
 	qemu-system-x86_64 -smp 4 -display none -serial stdio \
-	-no-reboot -drive format=raw,file=build/amd64/os.img
+	-no-reboot -drive format=raw,file=build/amd64/os.img \
+	$VBLK_AMD
 
 WANTS=("${BASE[@]}" "${MP4[@]}" "${A64[@]}")
 check arm64 "PYROXENE ARM64 BOOT OK" \
 	qemu-system-aarch64 -M virt -cpu cortex-a57 -smp 4 \
 	-display none -serial stdio \
-	-kernel build/arm64/kernel.bin
+	-kernel build/arm64/kernel.bin $VBLK_A64
 
 WANTS=("${BASE[@]}" "${MP4[@]}" "${AMD[@]}")
 check uefi-amd64 "PYROXENE AMD64 BOOT OK" \
@@ -87,13 +97,15 @@ check uefi-amd64 "PYROXENE AMD64 BOOT OK" \
 	-no-reboot \
 	-drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
 	-drive if=pflash,format=raw,file=build/amd64/OVMF_VARS.fd \
-	-drive format=raw,file=fat:rw:build/amd64/esp
+	-drive format=raw,file=fat:rw:build/amd64/esp \
+	$VBLK_AMD
 
 WANTS=("${BASE[@]}" "${MP4[@]}" "${A64[@]}")
 check uefi-arm64 "PYROXENE ARM64 BOOT OK" \
 	qemu-system-aarch64 -M virt,acpi=off -cpu cortex-a57 \
 	-smp 4 -display none -serial stdio \
 	-bios /usr/share/qemu-efi-aarch64/QEMU_EFI.fd \
-	-drive format=raw,file=fat:rw:build/arm64/esp
+	-drive format=raw,file=fat:rw:build/arm64/esp \
+	$VBLK_A64
 
 exit $fail
