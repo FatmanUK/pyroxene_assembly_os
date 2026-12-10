@@ -1,7 +1,7 @@
 // Pyroxene amd64 serial monitor shell. Polled RX, echo,
 // CR ends the line, DEL/BS edits. Commands: help, ticks,
-// mem, peek <hex>, poke <hex> <hex>, ps, kill <slot>,
-// spawn <sel>, trap. trap raises the deliberate
+// mem, peek <hex>, poke <hex> <hex>, read <sector>, ps,
+// kill <slot>, spawn <sel>, trap. trap raises the deliberate
 // breakpoint (dump-and-halt), which is also the smoke
 // test's exit path. Never returns. Dispatch walks ctab
 // ((word, handler) pairs); word_is leaves %rsi on the
@@ -155,6 +155,24 @@ cmd_poke:			// poke <hexaddr> <hexval>
 	movq %rax, (%rdi)
 	ret
 
+cmd_read:		// read <hexsector>: the sector's
+	call parse_hex		// first qword, or the error
+	movq %rax, %rdi		// line (negative test)
+	call blk_read
+	testl %eax, %eax
+	jnz 1f
+	leaq s_read(%rip), %rsi
+	call con_puts
+	movq blk_buf(%rip), %rax
+	call con_puthex
+	leaq crlf(%rip), %rsi
+	call con_puts
+	ret
+1:
+	leaq s_derr(%rip), %rsi
+	call con_puts
+	ret
+
 cmd_trap:
 	int3			// deliberate: dump and halt
 	ret
@@ -302,13 +320,17 @@ s_cc:	.asciz " c="
 s_kill:	.asciz "PYROXENE KILLED "
 s_spwn:	.asciz "PYROXENE SPAWNED "
 e_what:	.asciz "?\r\n"
-h_txt:	.asciz "help ticks mem peek <a> poke <a> <v> ps kill <n> spawn <n> trap\r\n"
+h_txt:	.asciz "help ticks mem peek <a> poke <a> <v> read <s> ps kill <n> spawn <n> trap\r\n"
+c_read:	.asciz "read"
+s_read:	.asciz "PYROXENE READ "
+s_derr:	.asciz "PYROXENE DISK ERR\r\n"
 	.balign 8
 ctab:	.quad c_help, cmd_help	// (word, handler) pairs;
 	.quad c_ticks, cmd_ticks	// mem reprints the
 	.quad c_mem, mem_init		// E820 map
 	.quad c_peek, cmd_peek
 	.quad c_poke, cmd_poke
+	.quad c_read, cmd_read
 	.quad c_ps, cmd_ps
 	.quad c_kill, cmd_kill
 	.quad c_spawn, cmd_spawn

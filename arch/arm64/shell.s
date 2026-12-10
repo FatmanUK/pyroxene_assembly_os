@@ -1,7 +1,7 @@
 // Pyroxene arm64 serial monitor shell. Polled RX, echo,
 // CR ends the line, DEL/BS edits. Commands: help, ticks,
-// mem, peek <hex>, poke <hex> <hex>, ps, kill <slot>,
-// spawn <sel>, trap. trap raises the deliberate
+// mem, peek <hex>, poke <hex> <hex>, read <sector>, ps,
+// kill <slot>, spawn <sel>, trap. trap raises the deliberate
 // breakpoint (dump-and-park), which is also the smoke
 // test's exit path. Never returns. Dispatch walks ctab
 // ((word, handler) pairs) and blr's the handler with x1
@@ -168,6 +168,27 @@ cmd_poke:			// poke <hexaddr> <hexval>
 	bl parse_hex
 	str x0, [x19]
 	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+cmd_read:		// read <hexsector>: the sector's
+	stp x29, x30, [sp, #-16]!	// first qword, or
+	mov x0, x1		// the error line
+	bl parse_hex
+	bl blk_read
+	cbnz w0, 1f
+	ldr x0, =s_read
+	bl con_puts
+	ldr x9, =blk_buf
+	ldr x0, [x9]
+	bl con_puthex
+	ldr x0, =crlf
+	bl con_puts
+	b 9f
+1:
+	ldr x0, =s_derr
+	bl con_puts
+9:
 	ldp x29, x30, [sp], #16
 	ret
 
@@ -352,13 +373,17 @@ s_cc:	.asciz " c="
 s_kill:	.asciz "PYROXENE KILLED "
 s_spwn:	.asciz "PYROXENE SPAWNED "
 e_what:	.asciz "?\r\n"
-h_txt:	.asciz "help ticks mem peek <a> poke <a> <v> ps kill <n> spawn <n> trap\r\n"
+h_txt:	.asciz "help ticks mem peek <a> poke <a> <v> read <s> ps kill <n> spawn <n> trap\r\n"
+c_read:	.asciz "read"
+s_read:	.asciz "PYROXENE READ "
+s_derr:	.asciz "PYROXENE DISK ERR\r\n"
 	.balign 8
 ctab:	.quad c_help, cmd_help	// (word, handler) pairs;
 	.quad c_ticks, cmd_ticks	// mem reprints the
 	.quad c_mem, mem_init		// map
 	.quad c_peek, cmd_peek
 	.quad c_poke, cmd_poke
+	.quad c_read, cmd_read
 	.quad c_ps, cmd_ps
 	.quad c_kill, cmd_kill
 	.quad c_spawn, cmd_spawn

@@ -23,16 +23,16 @@ context.
 
 ## State at last update
 
-- M32 complete (2026-12-10), gated green (smoke 4 boots
-  with the new BLK capacity assert, prove 24 PASS lines +
-  ustar static proofs): virtio-blk discovery — amd64 PCI
-  bus-0 scan (transitional 1af4:1001, BAR0 I/O base),
-  arm64 fdt_early probe of the "virtio,mmio" nodes; the
-  ustar data disk rides on every QEMU invocation. The
-  commit carrying this update is the M32 commit; M27-31
-  are pushed through `f86fe20`.
+- M33 complete (2026-12-10), gated green (smoke 4 boots,
+  now asserting BLK capacity + DISK OK; prove 26 PASS
+  lines incl. the read-0 roundtrip and the past-capacity
+  DISK ERR negative): polled legacy virtqueue reads on
+  both arches (blk_read, tick-bounded; dc civac DMA
+  maintenance on arm64), shell read <sector>. M32
+  (discovery + the ustar data disk on every boot) is the
+  prior commit `25a07f6`; M27-31 are pushed through
+  `f86fe20`; the commit carrying this update is M33.
 - Live plan: storage track in `~/.claude/plans/pyroxene.md`
-  — next M33 virtio-blk reads (legacy split virtqueue,
-  polled, dc civac on arm64), then M34 ustar read-only FS
-  + shell ls/cat.
+  — next M34 ustar read-only FS + shell ls/cat (fs_check
+  cats boot.txt whose content IS "PYROXENE FS OK").
 - Working tree at commit: clean.

@@ -291,6 +291,19 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   Makefile) is attached to EVERY QEMU invocation (run
   targets, smoke, prove); it carries no 0x55AA so SeaBIOS/
   OVMF fall through to the real boot disk.
+- virtio queue (M33): ONE legacy split virtqueue, polled,
+  single caller (BSP main thread), one request in flight;
+  blk_read -> 3-desc chain (hdr/data/status) into blk_buf,
+  bounded used.idx poll (~3 s of ticks), returns the
+  status byte (reads past capacity give IOERR — prove's
+  negative test). The ring lives in .bss (12 KiB, sized
+  for queue 256: legacy PCI cannot SHRINK the device's
+  size, only mmio's QueueNum can) — remember .bss is not
+  zeroed at load: avail/used idx are zeroed by blk_q
+  before DRIVER_OK. amd64 needs no barriers (TSO + OUT
+  serialises); arm64 blk_cl dc-civac's every ring/buffer
+  line around each request AND inside the used.idx poll
+  loop — coherent on QEMU TCG, required for real DMA.
 - Makefile trap: an inline comment after a variable value
   embeds trailing whitespace in the value — keep comments on
   their own line.

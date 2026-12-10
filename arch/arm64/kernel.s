@@ -91,6 +91,7 @@ entry:
 	bl irq_init
 	bl irq_wait
 	bl blk_init		// virtio disk (DTB-probed)
+	bl blk_check		// sector 0 is a ustar header
 	bl smp_init		// secondaries up (PSCI)
 	bl sched_init
 	bl sched_start

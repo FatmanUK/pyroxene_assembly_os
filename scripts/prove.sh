@@ -24,6 +24,7 @@ BASE=("PYROXENE MEM" "PYROXENE VM OK" "REUSE OK" \
 	"PYROXENE ISOL OK" "PYROXENE SCHED OK" \
 	"PYROXENE REAP OK" "PYROXENE RESPAWN OK" \
 	"PYROXENE EXIT OK" "PYROXENE SLEEP OK" \
+	"PYROXENE DISK OK" \
 	"pyx>" "PYROXENE TRAP")
 
 # ---------------- static proofs ---------------------------
@@ -230,6 +231,10 @@ feed_props() {
 	sleep 0.3
 	printf 'peek %s\r' "$KPEEK"
 	sleep 0.3
+	printf 'read 0\r'
+	sleep 0.3
+	printf 'read 1000000\r'
+	sleep 0.3
 	printf 'trap\r'
 }
 
@@ -277,6 +282,14 @@ props() {
 	KPEEK=40080000
 	run props-arm64 feed_props $Q_ARM -smp 4
 	vprops props-arm64 16 build/arm64/kernel.bin
+	# disk roundtrip: sector 0 starts with the first
+	# file's ustar name ("boot.txt" read back LE), and a
+	# read past the capacity must fail, not hang or lie
+	local d
+	for d in props-amd64 props-arm64; do
+		chk $d "PYROXENE READ 7478742e746f6f62" \
+			"PYROXENE DISK ERR"
+	done
 	# amd64 roundtrip at 5 GiB (-m 6G: RAM 4-10 GiB)
 	run high-amd64 feed_high $Q_A64 -smp 4 -m 6G
 	chk high-amd64 "00000000cafef00d" "PYROXENE TRAP"

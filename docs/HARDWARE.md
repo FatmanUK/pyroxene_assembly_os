@@ -109,6 +109,8 @@ The serial console is the only output and the only input.
 | INIT/SIPI trampoline at 0x7000, mailbox 0x6f00 | `arch/amd64/{smp,tramp}.s` | standard MP startup; verify low RAM is actually free |
 | `-smp 4` and tick-based AP wait timeouts | `arch/*/smp.s` | DONE (M28): the CPU list is discovered (ACPI MADT / DTB `/cpus`) and `PYROXENE CPUS <n>` prints it; at most 3 secondaries are woken (3 idle slots), and the tick-based wait timeouts still deserve a first-boot eye |
 | 33-sector raw disk read, CHS | boot sectors | may need LBA (section 1) |
+| TCG DMA is cache-coherent | `arch/arm64/blk.s` | the driver already cleans+invalidates every DMA buffer and ring to PoC (`blk_cl`, dc civac) — QEMU cannot prove it, so the first real virtio/DMA device must verify the maintenance actually suffices (and that the SMMU, if any, is off or mapped) |
+| virtio legacy transports present | `arch/amd64/pci.s`, `arch/<arch>/blk.s` | real boards have no virtio at all (QEMU-only test rig) or modern-only devices; storage on hardware means an AHCI/NVMe/SD driver later |
 | TCG lacks PCID/INVPCID | commit history (M19) | real amd64 has both: PCID is pooled hardware work |
 
 ## 4. IP-KVM workflow

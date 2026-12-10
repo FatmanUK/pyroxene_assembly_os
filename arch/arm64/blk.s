@@ -7,11 +7,18 @@
 // sel, 0x38 queue num, 0x3c queue align, 0x40 queue PFN,
 // 0x50 notify, 0x70 status, 0x100 device config (blk: u64
 // capacity in sectors, guest-endian).
-// M32 scope: ACKNOWLEDGE|DRIVER, no features, capacity ->
-// "PYROXENE BLK <16-hex sectors>".
+// M33: one legacy split virtqueue in .bss (queue size
+// capped at 256 via QueueNum), polled: blk_read posts a
+// 3-descriptor chain (header / 512-byte data / status)
+// and waits on used.idx with a tick bound. Single caller
+// (BSP main thread: boot checks, shell) — no locking, one
+// request in flight. Every buffer the device touches is
+// cleaned+invalidated to PoC (blk_cl): QEMU's TCG is
+// cache-coherent so this is a no-op there, real DMA is
+// not — the gate cannot prove this part (HARDWARE.md).
 
 	.section .text
-	.global blk_init
+	.global blk_init, blk_check, blk_read, blk_buf
 
 blk_init:
 	stp x29, x30, [sp, #-16]!
@@ -34,11 +41,225 @@ blk_init:
 	bl con_puthex
 	ldr x0, =s_nl
 	bl con_puts
+	mov x0, x19
+	bl blk_q
 9:
 	ldp x19, x20, [sp], #16
 	ldp x29, x30, [sp], #16
 	ret
 
+blk_q:		// x0 base: size the queue, lay the ring
+	str wzr, [x0, #0x30]	// out, hand the PFN over,
+	ldr w9, [x0, #0x34]	// go DRIVER_OK. QueueNumMax:
+	cbz w9, 8f
+	mov w10, #256		// vq_ring is sized for 256
+	cmp w9, w10
+	csel w9, w9, w10, lo
+	str w9, [x0, #0x38]	// QueueNum = min(max, 256)
+	ldr x11, =vq_mask
+	sub w12, w9, #1
+	str w12, [x11]
+	mov w10, #4096
+	str w10, [x0, #0x28]	// guest page size
+	str w10, [x0, #0x3c]	// queue align
+	ldr x11, =vq_ring
+	add x12, x11, w9, uxtw #4	// avail = ring+16n
+	ldr x13, =vq_avail
+	str x12, [x13]
+	strh wzr, [x12]		// avail.flags/idx: .bss is
+	strh wzr, [x12, #2]	// NOT zeroed on every path
+	add x12, x12, w9, uxtw #1	// + 2n + 6,
+	add x12, x12, #6	// page-aligned
+	add x12, x12, #4095
+	and x12, x12, #~4095
+	ldr x13, =vq_used
+	str x12, [x13]
+	strh wzr, [x12]		// used.flags/idx
+	strh wzr, [x12, #2]
+	add w14, w9, w9, lsl #3	// clen = 18n + 6: the
+	lsl w14, w14, #1	// desc+avail span blk_cl
+	add w14, w14, #6	// cleans per request
+	ldr x13, =vq_clen
+	str w14, [x13]
+	ldr x13, =vq_idx
+	strh wzr, [x13]
+	lsr x11, x11, #12
+	str w11, [x0, #0x40]	// queue PFN
+	mov w9, #7		// + DRIVER_OK
+	str w9, [x0, #0x70]
+	ret
+8:
+	ldr x9, =virtio_blk	// unusable: forget the disk
+	str xzr, [x9]
+	ret
+
+blk_cl:			// x0 addr, x1 len: clean+invalidate
+	add x1, x0, x1		// to PoC by cache lines
+	bic x0, x0, #63
+1:
+	dc civac, x0
+	add x0, x0, #64
+	cmp x0, x1
+	b.lo 1b
+	dsb sy
+	ret
+
+blk_desc:		// x0 sector: header + the fixed
+	ldr x9, =blk_hdr	// 3-descriptor chain
+	str wzr, [x9]		// type: IN (a read)
+	str wzr, [x9, #4]
+	str x0, [x9, #8]
+	ldr x10, =blk_sts
+	mov w11, #0xff
+	strb w11, [x10]
+	ldr x11, =vq_ring
+	str x9, [x11]		// d0: header, device-read
+	mov w12, #16
+	str w12, [x11, #8]
+	mov w12, #1		// NEXT
+	strh w12, [x11, #12]
+	strh w12, [x11, #14]
+	ldr x9, =blk_buf
+	str x9, [x11, #16]	// d1: data, device-written
+	mov w12, #512
+	str w12, [x11, #24]
+	mov w12, #3		// NEXT|WRITE
+	strh w12, [x11, #28]
+	mov w12, #2
+	strh w12, [x11, #30]
+	str x10, [x11, #32]	// d2: status, device-written
+	mov w12, #1
+	str w12, [x11, #40]
+	mov w12, #2		// WRITE
+	strh w12, [x11, #44]
+	strh wzr, [x11, #46]
+	ret
+
+blk_post:	// x0 sector (x19 = base): build the
+	stp x29, x30, [sp, #-16]!	// request, publish
+	bl blk_desc		// it, clean, notify
+	ldr x9, =vq_idx
+	ldrh w10, [x9]
+	ldr x11, =vq_mask
+	ldr w11, [x11]
+	and w12, w10, w11
+	ldr x13, =vq_avail
+	ldr x13, [x13]
+	add x14, x13, w12, uxtw #1
+	strh wzr, [x14, #4]	// ring entry: head desc 0
+	add w10, w10, #1
+	strh w10, [x9]
+	strh w10, [x13, #2]	// publish avail.idx
+	ldr x0, =vq_ring
+	ldr x1, =vq_clen
+	ldr w1, [x1]
+	bl blk_cl
+	ldr x0, =blk_hdr
+	mov x1, #16
+	bl blk_cl
+	ldr x0, =blk_buf
+	mov x1, #512
+	bl blk_cl
+	ldr x0, =blk_sts
+	mov x1, #1
+	bl blk_cl
+	str wzr, [x19, #0x50]	// notify queue 0
+	ldp x29, x30, [sp], #16
+	ret
+
+blk_read:		// x0 sector -> w0 0 ok / else err;
+	stp x29, x30, [sp, #-16]!	// data in blk_buf
+	stp x19, x20, [sp, #-16]!
+	ldr x9, =virtio_blk
+	ldr x19, [x9]
+	cbz x19, 8f
+	bl blk_post
+	ldr x9, =ticks
+	ldr x20, [x9]
+	add x20, x20, #300	// ~3 s bound
+1:
+	ldr x0, =vq_used
+	ldr x0, [x0]
+	mov x1, #4
+	bl blk_cl		// invalidate, then load
+	ldr x0, =vq_used
+	ldr x0, [x0]
+	ldrh w9, [x0, #2]
+	ldr x10, =vq_idx
+	ldrh w10, [x10]
+	cmp w9, w10
+	b.eq 2f
+	ldr x9, =ticks
+	ldr x9, [x9]
+	cmp x9, x20
+	b.lo 1b
+8:
+	mov w0, #1		// absent or timed out
+	b 9f
+2:
+	ldr x0, =blk_buf	// fresh data + status for
+	mov x1, #512		// the caller
+	bl blk_cl
+	ldr x0, =blk_sts
+	mov x1, #1
+	bl blk_cl
+	ldr x9, =blk_sts
+	ldrb w0, [x9]
+9:
+	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+blk_check:	// the proof: sector 0 is a ustar header
+	stp x29, x30, [sp, #-16]!
+	ldr x9, =virtio_blk
+	ldr x9, [x9]
+	cbz x9, 9f
+	mov x0, #0
+	bl blk_read
+	cbnz w0, 9f
+	ldr x9, =blk_buf
+	add x9, x9, #257	// the "ustar" magic
+	ldr w10, [x9]		// (unaligned: fine on
+	ldr w11, =0x61747375	// cacheable memory)
+	cmp w10, w11
+	b.ne 9f
+	ldrb w10, [x9, #4]
+	cmp w10, #'r'
+	b.ne 9f
+	ldr x0, =s_disk
+	bl con_puts
+9:
+	ldp x29, x30, [sp], #16
+	ret
+
 	.section .rodata
 s_blk:	.asciz "PYROXENE BLK "
+s_disk:	.asciz "PYROXENE DISK OK\r\n"
 s_nl:	.asciz "\r\n"
+
+	.section .data
+	.balign 8
+vq_avail:
+	.quad 0
+vq_used:
+	.quad 0
+vq_clen:
+	.long 0
+vq_mask:
+	.long 0
+vq_idx:	.hword 0
+
+	.section .bss
+	.balign 4096
+vq_ring:
+	.skip 12288		// desc+avail+used, size<=256
+	.balign 64
+blk_hdr:
+	.skip 16
+	.balign 64
+blk_buf:
+	.skip 512
+	.balign 64
+blk_sts:
+	.skip 64

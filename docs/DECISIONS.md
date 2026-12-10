@@ -176,6 +176,26 @@ this way. Append to it whenever a new decision is made.
   virtio-mmio probe is an fdt_early walk — device absent
   (base/port 0) degrades to a bootable no-disk config,
   same policy as every other discovered value.
+- **The virtqueue is polled, single-caller, one request
+  in flight** (M33): the disk serves boot checks and the
+  shell — both BSP main thread — so interrupts, locking
+  and multi-request bookkeeping buy nothing yet. The poll
+  is tick-bounded and the status byte is returned, so a
+  dead device degrades to an error line, never a hang.
+- **Ring and buffers live in .bss, not pmm pages** (M33):
+  the legacy ring must be physically contiguous; pmm
+  hands out single pages with no contiguity promise,
+  while .bss is contiguous by construction and identity-
+  mapped (VA=PA for the PFN). Sized for a 256-entry queue
+  because legacy PCI cannot shrink the device's size
+  (QueueNum is mmio-only); amd64 _end stays well below
+  the 0x80000 EBDA line.
+- **arm64 does real DMA cache maintenance from day one**
+  (dc civac around every request, same policy as
+  computing the UART divisor): QEMU cannot prove it, but
+  retrofitting coherence bugs on hardware is the worst
+  debugging there is. Noted in HARDWARE.md as an audit
+  row.
 - **The disk image is a reproducible ustar archive**
   (fixed owner/mtime tar of `fs/`): the FS milestone's
   format was chosen by the user for its trivial,

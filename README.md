@@ -74,7 +74,13 @@ the smoke test on every run:
   and is discovered at runtime — a PCI bus-0 scan for the
   transitional device on amd64, a probe of the DTB's
   `virtio,mmio` transports on arm64 — and its capacity is
-  printed and asserted (`BLK <sectors>`).
+  printed and asserted (`BLK <sectors>`). Sectors are read
+  through a polled legacy virtqueue (`DISK OK` proves
+  sector 0 parses as the disk's ustar header; the shell's
+  `read <sector>` is driven by the harness both in range
+  and past the capacity, where the device must report an
+  error). On arm64 every DMA buffer is cleaned/invalidated
+  to PoC — a no-op under QEMU, required on real hardware.
 - **Shell**: polled serial monitor (`help ticks mem peek
   poke ps kill spawn trap`) with task control — `kill`
   reaps a running task through the same freeing path as

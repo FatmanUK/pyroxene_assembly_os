@@ -7,9 +7,8 @@ Goal: a bare-metal assembly OS booting on amd64 and arm64
 real hardware via IP-KVM.
 
 Storage track underway (plan of 2026-12-10): M32 (virtio
-disk discovery) landed; next M33 virtio-blk reads (legacy
-split virtqueue, polled), then M34 ustar read-only FS +
-shell ls/cat. Pool unchanged: amd64 PCID and board
+disk discovery) and M33 (polled virtqueue reads) landed;
+next M34 ustar read-only FS + shell ls/cat. Pool unchanged: amd64 PCID and board
 bring-up wait on hardware; grow `make prove` with every
 feature.
 
@@ -17,6 +16,26 @@ feature.
 
 Scaffold landed and smoke-tested (2026-12-07):
 
+- Milestone 33 (2026-12-10): virtio-blk reads. One legacy
+  split virtqueue per arch in .bss (12 KiB, sized for the
+  queue-256 QEMU default — legacy PCI cannot shrink a
+  queue, only mmio QueueNum can; .bss is contiguous and
+  identity-mapped for the PFN, and its avail/used idx are
+  zeroed explicitly since .bss is not zeroed at load).
+  blk_read posts the 3-descriptor chain (header / 512 B
+  blk_buf / status) and polls used.idx tick-bounded;
+  polled + single-caller (BSP main) + one request in
+  flight = no locks, no IRQ plumbing. arm64 blk_cl
+  (dc civac + dsb) cleans/invalidates every ring and
+  buffer line around each request and inside the poll
+  loop — QEMU TCG is coherent, real DMA is not
+  (HARDWARE.md audit row). blk_check proves sector 0
+  parses as the ustar header -> PYROXENE DISK OK in BASE;
+  the shell grew read <hexsector> (first qword, or
+  PYROXENE DISK ERR), and prove drives it in range
+  (asserting boot.txt's name bytes read back LE:
+  7478742e746f6f62) and past capacity (the device must
+  return IOERR, not hang) — 26 PASS lines.
 - Milestone 32 (2026-12-10): virtio-blk discovery. A
   reproducible ustar data disk (fs/ tarred with fixed
   owner/mtime) attached to every QEMU invocation; amd64
@@ -299,15 +318,22 @@ Scaffold landed and smoke-tested (2026-12-07):
   `fdt_virtio`/`vio_node` in `arch/arm64/fdt.s`.
 - Legacy virtio status/feature/config bring-up:
   `blk_init` in `arch/<arch>/blk.s`.
+- Legacy split-virtqueue layout + polled 3-desc read:
+  `blk_q`/`blk_desc`/`blk_read` in `arch/<arch>/blk.s`.
+- DMA cache maintenance by line range: `blk_cl` in
+  `arch/arm64/blk.s`.
 
 ## 5. Tested & Passing Status Confirmation
 
 `make smoke` and `make prove` on 2026-12-10 (milestone
-32): all four boots additionally assert
+33): all four boots additionally assert
 "PYROXENE BLK 0000000000000014" (the data disk's exact
-capacity) with the virtio disk attached everywhere;
-prove exits 0 with 24 PASS lines (static checks grew the
-ustar proofs). Prior full-detail record:
+capacity, M32) and "PYROXENE DISK OK" (sector 0 read
+through the virtqueue parses as the ustar header, M33);
+prove exits 0 with 26 PASS lines (ustar static proofs,
+the read 0 roundtrip 7478742e746f6f62 and the
+past-capacity PYROXENE DISK ERR negative on both
+arches). Prior full-detail record:
 
 `make smoke` on 2026-12-09 (milestone 30): PASS amd64,
 arm64, uefi-amd64, uefi-arm64 — each asserts banner, MEM
