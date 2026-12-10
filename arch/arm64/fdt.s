@@ -16,7 +16,7 @@
 
 	.section .text
 	.global fdt_early, fdt_report, uart_base, uart_clk
-	.global uart_irq
+	.global uart_irq, rtc_base
 	.global gicd_base, gicc_base, gicr_base, gic_v3
 	.global psci_smc, cpu_ids, cpu_total, virtio_blk
 
@@ -52,6 +52,7 @@ fdt_early:
 	bl fdt_psci
 	bl fdt_cpus
 	bl fdt_virtio
+	bl fdt_rtc
 9:
 	ldp x29, x30, [sp], #16
 	ret
@@ -122,6 +123,24 @@ fdt_uirq:	// pl011 "interrupts" <type nr flags> ->
 	add w9, w9, #32
 	ldr x10, =uart_irq
 	str w9, [x10]
+9:
+	ldp x29, x30, [sp], #16
+	ret
+
+fdt_rtc:	// pl031 base -> rtc_base
+	stp x29, x30, [sp, #-16]!
+	ldr x0, =c_pl031
+	bl fdt_node
+	cbz x0, 9f
+	ldr x1, =p_reg
+	bl fdt_prop
+	cbz x0, 9f
+	cmp x1, #8		// u64 base (2 address cells)
+	b.lo 9f
+	ldr x9, [x0]
+	rev x9, x9
+	ldr x10, =rtc_base
+	str x9, [x10]
 9:
 	ldp x29, x30, [sp], #16
 	ret
@@ -592,6 +611,8 @@ p_clkfreq:
 p_phandle:
 	.asciz "phandle"
 p_ints:	.asciz "interrupts"
+c_pl031:
+	.asciz "arm,pl031"
 c_vio:	.asciz "virtio,mmio"
 c_gic:	.asciz "arm,cortex-a15-gic"
 c_gicv3:
@@ -624,6 +645,9 @@ uart_clk:
 	.quad 24000000		// debug boot has no DTB
 uart_irq:
 	.long 33		// the PL011 SPI (32 + nr)
+	.balign 8
+rtc_base:
+	.quad 0x09010000	// PL031 (virt default)
 gicd_base:
 	.quad 0x08000000
 gicc_base:

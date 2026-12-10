@@ -6,19 +6,36 @@ Goal: a bare-metal assembly OS booting on amd64 and arm64
 (32-bit x86 dropped in M22), developed against QEMU, later
 real hardware via IP-KVM.
 
-Kernel plumbing track IN PROGRESS (planned 2026-12-10,
-live plan: `~/.claude/plans/pyroxene.md`): M35 IPC
-send/recv over WAITING (landed), M36 interrupt-driven
-UART RX (landed), M37 wall-clock time + shell `date`.
-Pool
-unchanged: storage follow-ons (writes, modern virtio,
-real-hardware disk), amd64 PCID and board bring-up wait
-on hardware; grow `make prove` with every feature.
+Kernel plumbing track COMPLETE (planned and landed
+2026-12-10): M35 IPC send/recv over WAITING, M36
+interrupt-driven UART RX, M37 wall-clock time + shell
+`date`. Next milestones to be decided in Plan Mode from
+the pool in `~/.claude/plans/pyroxene.md`: storage
+follow-ons (writes, modern virtio, real-hardware disk),
+IOAPIC; amd64 PCID and board bring-up wait on hardware;
+grow `make prove` with every feature.
 
 ## 2. State of Play
 
 Scaffold landed and smoke-tested (2026-12-07):
 
+- Milestone 37 (2026-12-10): wall-clock time (rtc.s per
+  arch, shell `date` = boot rtc_check, one "PYROXENE
+  DATE YYYY-MM-DD HH:MM:SS" line over a preset
+  template). amd64: MC146818 CMOS at 0x70/0x71 — index
+  bit 7 is the NMI gate, UIP waited out, read twice
+  until stable, BCD->binary unless status B bit 2; QEMU
+  maintains the 0x32 century register. arm64: PL031
+  epoch seconds (rtc_base DTB-discovered via fdt_rtc,
+  virt default preset) + the era-of-400-years
+  civil-from-days conversion (all unsigned). Traps
+  found: aarch64 labels named like registers are
+  shadowed by them (`bl d2` reads the SIMD register —
+  "expected label"), and mov wide immediates are 16-bit
+  (86400/146097/719468 need ldr =const). prove
+  time_checks pins -rtc base=2001-02-03T04:05:06 (both
+  RTC models honor it) and asserts the exact civil date
+  twice per log (boot + shell).
 - Milestone 36 (2026-12-10): interrupt-driven UART RX.
   256-byte SPSC ring in console.s (ISR owns rxhd,
   con_getc owns rxtl; full ring drops; one-shot
@@ -397,6 +414,14 @@ Scaffold landed and smoke-tested (2026-12-07):
   both GIC versions in `gic_spi` (`arch/arm64/irq.s`).
 
 ## 5. Tested & Passing Status Confirmation
+
+`./scripts/smoke.sh` and `./scripts/prove.sh` on
+2026-12-10 (milestone 37): all four boots additionally
+assert "PYROXENE DATE 2" (the real clock at boot);
+prove exits 0 with 28 PASS lines — time_checks pins
+-rtc base and asserts "PYROXENE DATE 2001-02-03 04:0"
+at least twice per arch (the boot line and the shell's
+date). Prior record:
 
 `./scripts/smoke.sh` and `./scripts/prove.sh` on
 2026-12-10 (milestone 36): all four boots additionally

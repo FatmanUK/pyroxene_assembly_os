@@ -26,6 +26,7 @@ BASE=("PYROXENE MEM" "PYROXENE VM OK" "REUSE OK" \
 	"PYROXENE EXIT OK" "PYROXENE SLEEP OK" \
 	"PYROXENE IPC OK" "PYROXENE RX OK" \
 	"PYROXENE DISK OK" "PYROXENE FS OK" \
+	"PYROXENE DATE 2" \
 	"pyx>" "PYROXENE TRAP")
 
 # ---------------- static proofs ---------------------------
@@ -325,6 +326,33 @@ props() {
 	chk high-amd64 "00000000cafef00d" "PYROXENE TRAP"
 }
 
+# ---------------- wall-clock time --------------------------
+
+feed_time() {
+	wait_prompt || return
+	sleep 0.2
+	printf 'date\r'
+	sleep 0.3
+	printf 'trap\r'
+}
+
+# -rtc base pins the clock: the boot line AND the shell's
+# date must both print the exact civil date (the second
+# line proves the command; minutes have :05 slack)
+time_checks() {
+	local d
+	run time-amd64 feed_time $Q_A64 -smp 4 \
+		-rtc base=2001-02-03T04:05:06
+	run time-arm64 feed_time $Q_ARM -smp 4 \
+		-rtc base=2001-02-03T04:05:06
+	for d in time-amd64 time-arm64; do
+		[ "$(grep -ac 'PYROXENE DATE' \
+			"$out/$d.log")" -ge 2 ] || \
+			bad "$d: no date from the shell"
+		chk $d "PYROXENE DATE 2001-02-03 04:0"
+	done
+}
+
 # ---------------- shell task control -----------------------
 
 # kill a live task, respawn into the freed slot (cued by
@@ -384,6 +412,7 @@ negative() {
 static_checks
 matrix
 props
+time_checks
 tasks
 negative
 

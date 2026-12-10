@@ -444,6 +444,26 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
 - GAS trap: on aarch64 an extended-register ALU operand
   must name the W register: `add x0, x0, w11, uxtw`
   (x11 there is rejected).
+- GAS trap: on aarch64 a label named like a register is
+  shadowed BY the register — `bl d2` reads as the SIMD
+  register d2 ("expected label or encodable integer pc
+  offset"). Don't name functions b0-b31/h/s/d/q/v/w/x +
+  number. Also: mov wide immediates are 16-bit
+  (shiftable); 86400 and friends need `ldr =const`.
+- Wall clock (M37, rtc.s per arch): amd64 CMOS 0x70/0x71
+  — index bit 7 is the NMI gate (keep clear), wait out
+  UIP (status A bit7), read twice until stable, BCD
+  unless status B bit2 (QEMU: BCD, 24h, and it DOES
+  maintain the 0x32 century register). arm64 PL031
+  (rtc_base DTB-discovered, "arm,pl031"; RTC_DR = epoch
+  seconds) + the era-of-400-years civil-from-days split.
+  rtc_check (kernel, after fs_check — still single-CPU,
+  no con_lock needed) prints "PYROXENE DATE
+  YYYY-MM-DD HH:MM:SS"; shell `date` is the same
+  routine. prove's time_checks pins -rtc base (both
+  mc146818 and PL031 honor it, verified) and asserts the
+  exact date; the minute field has :0x slack for boot
+  seconds.
 - GAS trap: on aarch64, .word emits FOUR bytes — every
   16-bit PE field and GUID half must be .hword. Symptom:
   AAVMF "Not Found" on a file that exists; llvm-readobj

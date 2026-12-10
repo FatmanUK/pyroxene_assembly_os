@@ -93,6 +93,7 @@ entry:
 	bl blk_init		// virtio disk (DTB-probed)
 	bl blk_check		// sector 0 is a ustar header
 	bl fs_check		// cat boot.txt -> FS OK
+	bl rtc_check		// PL031 -> the DATE line
 	bl smp_init		// secondaries up (PSCI)
 	bl sched_init
 	bl sched_start

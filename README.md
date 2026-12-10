@@ -58,6 +58,11 @@ the smoke test on every run:
   the shell (`RX OK` on every boot proves the path; the
   amd64 line rides the legacy PIC into LVT LINT0 ExtINT,
   the arm64 PL011 SPI number comes from the DTB).
+  Wall-clock time comes from the platform RTC — CMOS on
+  amd64, DTB-discovered PL031 on arm64 — printed at boot
+  and by the shell's `date` (`DATE` asserted every boot;
+  the harness pins the clock and asserts the exact civil
+  date, proving the arm64 epoch→calendar conversion).
 - **Exceptions**: runtime-filled IDTs / VBAR_EL1 table with
   a dump-and-halt trap handler (kernel faults only).
 - **Scheduler**: preemptive round robin on every CPU — one
@@ -98,8 +103,8 @@ the smoke test on every run:
   literally the content of `boot.txt`, cat'ed at boot;
   `cat` of a missing name answers `?`).
 - **Shell**: serial monitor on the IRQ-fed RX ring
-  (`help ticks mem peek poke read ls cat ps kill spawn
-  send trap`) with task control — `kill`
+  (`help ticks date mem peek poke read ls cat ps kill
+  spawn send trap`) with task control — `kill`
   reaps a running task through the same freeing path as
   the boot-time reaper, `spawn` builds a new one into the
   freed slot (`KILLED`/`SPAWNED`, proven by the harness).

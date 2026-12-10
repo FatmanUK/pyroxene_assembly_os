@@ -267,6 +267,22 @@ this way. Append to it whenever a new decision is made.
   ISR: a one-shot "RX OK" when con_getc pops its first
   byte proves produce AND consume, and every interactive
   harness run crosses it before any command executes.
+- **Wall clock from the platform RTC, not a counter**
+  (M37): amd64 reads the MC146818 CMOS (UIP wait,
+  read-twice-stable, BCD unless status B says binary) —
+  it already hands over civil fields; arm64 reads the
+  PL031's epoch seconds (base DTB-discovered like every
+  other device) and converts with the era-of-400-years
+  civil-from-days algorithm. CNTPCT was rejected: it is
+  uptime, not wall-clock time.
+- **One DATE line format on both arches** ("PYROXENE
+  DATE YYYY-MM-DD HH:MM:SS", digits written over a
+  preset template): rtc_check prints it at boot (smoke
+  asserts the "DATE 2" prefix against the real clock)
+  and the shell's `date` is the same routine; prove pins
+  the clock with -rtc base and asserts the exact civil
+  date on both arches — which proves the arm64 epoch
+  conversion against QEMU's own calendar math.
 
 ## Testing philosophy
 

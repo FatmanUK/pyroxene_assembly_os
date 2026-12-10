@@ -336,8 +336,9 @@ s_kill:	.asciz "PYROXENE KILLED "
 s_spwn:	.asciz "PYROXENE SPAWNED "
 s_sent:	.asciz "PYROXENE SENT\r\n"
 c_send:	.asciz "send"
+c_date:	.asciz "date"
 e_what:	.asciz "?\r\n"
-h_txt:	.asciz "help ticks mem peek <a> poke <a> <v> read <s> ls cat <f> ps kill <n> spawn <n> send <n> <v> trap\r\n"
+h_txt:	.asciz "help ticks date mem peek <a> poke <a> <v> read <s> ls cat <f> ps kill <n> spawn <n> send <n> <v> trap\r\n"
 c_read:	.asciz "read"
 c_ls:	.asciz "ls"
 c_cat:	.asciz "cat"
@@ -356,6 +357,7 @@ ctab:	.quad c_help, cmd_help	// (word, handler) pairs;
 	.quad c_kill, cmd_kill
 	.quad c_spawn, cmd_spawn
 	.quad c_send, cmd_send
+	.quad c_date, cmd_date
 	.quad c_trap, cmd_trap
 	.quad 0
 

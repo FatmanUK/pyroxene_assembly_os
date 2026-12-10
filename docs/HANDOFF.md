@@ -23,18 +23,20 @@ context.
 
 ## State at last update
 
-- Kernel plumbing track in progress (planned with the
-  user 2026-12-10; live plan `~/.claude/plans/
-  pyroxene.md`): M35 IPC send/recv over WAITING
-  (`816e2ad`), M36 interrupt-driven UART RX (the commit
-  carrying this update — SPSC ring, amd64 PIC-via-LINT0
-  ExtINT, arm64 DTB-parsed SPI routed on both GIC
-  versions, only the timer INTID reschedules; RX OK on
-  every boot, 40-byte burst proven). Next: M37
-  wall-clock time + shell `date` (full design in the
-  plan file).
+- Kernel plumbing track complete (planned with the user
+  and landed 2026-12-10): M35 IPC send/recv over WAITING
+  (`816e2ad`), M36 interrupt-driven UART RX (`161b480`),
+  M37 wall-clock time — CMOS / DTB-discovered PL031 +
+  civil-from-days, shell `date` (the commit carrying
+  this update).
 - Gate at this commit: smoke 4/4 boots, prove exit 0
-  with 26 PASS lines.
+  with 28 PASS lines (time_checks pins -rtc base and
+  asserts the exact civil date on both arches).
+- No live plan: next milestones come from the pool in
+  `~/.claude/plans/pyroxene.md` (storage follow-ons —
+  writes, modern virtio, real-hardware disk; IOAPIC;
+  amd64 PCID and board bring-up wait on hardware; keep
+  growing prove).
 - Storage track (M32 `25a07f6`, M33 `1ab8ed9`, M34
   `b6efc7f`) landed before this. M27-31 are pushed
   through `f86fe20`; M32 onward NOT pushed yet.

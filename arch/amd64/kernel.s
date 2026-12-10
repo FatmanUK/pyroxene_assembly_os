@@ -26,6 +26,7 @@ _start:
 	call blk_init		// virtio disk (PCI scan)
 	call blk_check		// sector 0 is a ustar header
 	call fs_check		// cat boot.txt -> FS OK
+	call rtc_check		// CMOS -> the DATE line
 	call smp_init		// APs up (needs ticks + pmm)
 	call sched_init
 	call sched_start
