@@ -16,6 +16,7 @@
 
 	.section .text
 	.global fdt_early, fdt_report, uart_base, uart_clk
+	.global uart_irq
 	.global gicd_base, gicc_base, gicr_base, gic_v3
 	.global psci_smc, cpu_ids, cpu_total, virtio_blk
 
@@ -46,6 +47,7 @@ fdt_early:
 	ldr x10, =fdt_str
 	str x9, [x10]
 	bl fdt_uart
+	bl fdt_uirq
 	bl fdt_gic
 	bl fdt_psci
 	bl fdt_cpus
@@ -102,6 +104,25 @@ fdt_uart:		// pl011 base + clock -> the vars
 	str x9, [x10]
 9:
 	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+fdt_uirq:	// pl011 "interrupts" <type nr flags> ->
+	stp x29, x30, [sp, #-16]!	// uart_irq (SPI:
+	ldr x0, =c_pl011		// INTID = 32 + nr)
+	bl fdt_node
+	cbz x0, 9f
+	ldr x1, =p_ints
+	bl fdt_prop
+	cbz x0, 9f
+	cmp x1, #12		// three u32 cells
+	b.lo 9f
+	ldr w9, [x0, #4]
+	rev w9, w9
+	add w9, w9, #32
+	ldr x10, =uart_irq
+	str w9, [x10]
+9:
 	ldp x29, x30, [sp], #16
 	ret
 
@@ -570,6 +591,7 @@ p_clkfreq:
 	.asciz "clock-frequency"
 p_phandle:
 	.asciz "phandle"
+p_ints:	.asciz "interrupts"
 c_vio:	.asciz "virtio,mmio"
 c_gic:	.asciz "arm,cortex-a15-gic"
 c_gicv3:
@@ -600,6 +622,8 @@ uart_base:
 	.quad 0x09000000	// QEMU virt defaults: an ELF
 uart_clk:
 	.quad 24000000		// debug boot has no DTB
+uart_irq:
+	.long 33		// the PL011 SPI (32 + nr)
 gicd_base:
 	.quad 0x08000000
 gicc_base:

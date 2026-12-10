@@ -51,9 +51,13 @@ the smoke test on every run:
   the respawned task does, and is reaped clean a second
   time (`EXIT OK`).
 - **Physical allocator**: bitmap with alloc/free.
-- **Interrupts & time**: LAPIC timer (amd64, PICs
-  fully masked); GICv2 or GICv3 — chosen by the DTB at
-  runtime — + EL1 generic timer (arm64).
+- **Interrupts & time**: LAPIC timer (amd64, PICs masked
+  except the UART line); GICv2 or GICv3 — chosen by the
+  DTB at runtime — + EL1 generic timer (arm64). Serial
+  RX is interrupt-driven on both: an ISR-fed ring feeds
+  the shell (`RX OK` on every boot proves the path; the
+  amd64 line rides the legacy PIC into LVT LINT0 ExtINT,
+  the arm64 PL011 SPI number comes from the DTB).
 - **Exceptions**: runtime-filled IDTs / VBAR_EL1 table with
   a dump-and-halt trap handler (kernel faults only).
 - **Scheduler**: preemptive round robin on every CPU — one
@@ -93,9 +97,9 @@ the smoke test on every run:
   shell, both harness-driven (`FS OK` on every boot is
   literally the content of `boot.txt`, cat'ed at boot;
   `cat` of a missing name answers `?`).
-- **Shell**: polled serial monitor (`help ticks mem peek
-  poke read ls cat ps kill spawn send trap`) with task
-  control — `kill`
+- **Shell**: serial monitor on the IRQ-fed RX ring
+  (`help ticks mem peek poke read ls cat ps kill spawn
+  send trap`) with task control — `kill`
   reaps a running task through the same freeing path as
   the boot-time reaper, `spawn` builds a new one into the
   freed slot (`KILLED`/`SPAWNED`, proven by the harness).

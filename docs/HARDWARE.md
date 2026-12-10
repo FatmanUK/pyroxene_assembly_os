@@ -112,6 +112,9 @@ The serial console is the only output and the only input.
 | TCG DMA is cache-coherent | `arch/arm64/blk.s` | the driver already cleans+invalidates every DMA buffer and ring to PoC (`blk_cl`, dc civac) — QEMU cannot prove it, so the first real virtio/DMA device must verify the maintenance actually suffices (and that the SMMU, if any, is off or mapped) |
 | virtio legacy transports present | `arch/amd64/pci.s`, `arch/<arch>/blk.s` | real boards have no virtio at all (QEMU-only test rig) or modern-only devices; storage on hardware means an AHCI/NVMe/SD driver later |
 | TCG lacks PCID/INVPCID | commit history (M19) | real amd64 has both: PCID is pooled hardware work |
+| QEMU's PL011 raises RX per byte | `arch/arm64/console.s`, `irq.s` | a real PL011 asserts RXIM only at the IFLS fill level; RTIM (enabled, IMSC 0x50) must cover sub-trigger bytes — verify single keystrokes interrupt on first boot |
+| QEMU's 16550 ignores MCR.OUT2 | `arch/amd64/irq.s` (rx_init) | real 16550s gate the IRQ line on OUT2; it is set (MCR 0x0b), but verify IRQ4 fires — and that the board's SuperIO actually wires COM1 to IRQ4 |
+| 8259->LINT0 virtual wire present | `arch/amd64/irq.s` | modern boards may route ISA IRQs only through the IOAPIC; if RX OK never prints, an IOAPIC driver is the fix (pooled) |
 
 ## 4. IP-KVM workflow
 

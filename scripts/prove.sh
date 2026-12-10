@@ -24,7 +24,7 @@ BASE=("PYROXENE MEM" "PYROXENE VM OK" "REUSE OK" \
 	"PYROXENE ISOL OK" "PYROXENE SCHED OK" \
 	"PYROXENE REAP OK" "PYROXENE RESPAWN OK" \
 	"PYROXENE EXIT OK" "PYROXENE SLEEP OK" \
-	"PYROXENE IPC OK" \
+	"PYROXENE IPC OK" "PYROXENE RX OK" \
 	"PYROXENE DISK OK" "PYROXENE FS OK" \
 	"pyx>" "PYROXENE TRAP")
 
@@ -248,6 +248,10 @@ feed_props() {
 	sleep 0.3
 	printf 'send 9 1\r'
 	sleep 0.3
+	# a 40-byte burst in one write: the IRQ RX ring must
+	# carry it whole (the echo and the ? prove it)
+	printf 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\r'
+	sleep 0.3
 	printf 'trap\r'
 }
 
@@ -313,6 +317,7 @@ props() {
 			"hello.txt 000000000000001e" \
 			"Hello from the Pyroxene disk." \
 			"PYROXENE SENT" \
+			"$(printf 'z%.0s' $(seq 40))" \
 			"^?"
 	done
 	# amd64 roundtrip at 5 GiB (-m 6G: RAM 4-10 GiB)

@@ -9,7 +9,8 @@ real hardware via IP-KVM.
 Kernel plumbing track IN PROGRESS (planned 2026-12-10,
 live plan: `~/.claude/plans/pyroxene.md`): M35 IPC
 send/recv over WAITING (landed), M36 interrupt-driven
-UART RX, M37 wall-clock time + shell `date`. Pool
+UART RX (landed), M37 wall-clock time + shell `date`.
+Pool
 unchanged: storage follow-ons (writes, modern virtio,
 real-hardware disk), amd64 PCID and board bring-up wait
 on hardware; grow `make prove` with every feature.
@@ -18,6 +19,31 @@ on hardware; grow `make prove` with every feature.
 
 Scaffold landed and smoke-tested (2026-12-07):
 
+- Milestone 36 (2026-12-10): interrupt-driven UART RX.
+  256-byte SPSC ring in console.s (ISR owns rxhd,
+  con_getc owns rxtl; full ring drops; one-shot
+  "PYROXENE RX OK" printed by the consumer's first pop,
+  so the proof crosses produce AND consume). amd64: no
+  IOAPIC — IRQ4 unmasked on the otherwise-masked 8259,
+  LVT LINT0 programmed ExtINT 0x700 on the BSP (0x10000
+  masked on APs: one producer by construction; neither
+  QEMU nor firmware presets LINT0), gate 0x24 rx_stub
+  drains LSR/RBR into the ring and EOIs the PIC only
+  (ExtINT never touches the LAPIC ISR); MCR 0x0b for
+  real OUT2-gated boards, FCR 1-byte trigger, IER 0x01.
+  arm64: uart_irq DTB-parsed ("interrupts" cell1+32,
+  preset 33); gic_spi routes it to the BSP — v3 needs
+  GICD_IGROUPR1 FIRST (the M27 group-0 trap,
+  distributor edition) then ISENABLER1 + IROUTER=0, v2
+  ISENABLER1 + ITARGETSR byte; IMSC RXIM|RTIM (QEMU
+  interrupts per byte, real FIFOs need the timeout —
+  HARDWARE.md). irq_body FIX: only INTID 30 reaches
+  sched_pick (it used to fall into the pick for every
+  non-spurious INTID); UART/unknown INTIDs EOI (gic_eoi
+  helper) and resume the same frame; rx_drain writes
+  ICR before draining. con_getc sleeps on sti;hlt / wfi
+  between polls. prove: a 40-byte single-write burst
+  must echo whole and answer "?".
 - Milestone 35 (2026-12-10): IPC — syscalls 5 send(dst,
   val; second arg %rsi/x1) and 6 recv, gate/svc only.
   One word + full flag per slot (mbox/mfull in sched.s,
@@ -365,8 +391,21 @@ Scaffold landed and smoke-tested (2026-12-07):
   discipline): `send_do`/`sys_recv`/`ksend` in
   `arch/<arch>/user.s`, checked by `ipc_check`
   (`sched.s`).
+- SPSC IRQ-to-thread ring (release/acquire pairing, drop
+  on full): `rx_stub`/`rx_drain` (`arch/<arch>/irq.s`)
+  with `con_getc` (`console.s`); SPI-to-BSP routing on
+  both GIC versions in `gic_spi` (`arch/arm64/irq.s`).
 
 ## 5. Tested & Passing Status Confirmation
+
+`./scripts/smoke.sh` and `./scripts/prove.sh` on
+2026-12-10 (milestone 36): all four boots additionally
+assert "PYROXENE RX OK" (the IRQ-fed ring's first
+consumed byte — every interactive run now drives RX
+through the interrupt path end to end); prove exits 0
+with 26 PASS lines, the props runs additionally
+carrying a 40-byte single-write burst that must echo
+whole. Prior record:
 
 `./scripts/smoke.sh` and `./scripts/prove.sh` on
 2026-12-10 (milestone 35): all four boots additionally

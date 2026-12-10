@@ -3,11 +3,16 @@
 // %rsi; con_puthex value in %rax, 16 digits, leading zeros
 // kept. All con_* may clobber %rax %rbx %rcx %rdx %rsi;
 // they preserve %rbp %rdi and the stack.
+// RX is interrupt-fed (M36): rx_stub (irq.s, BSP only)
+// drains the FIFO into a 256-byte SPSC ring; con_getc is
+// the consumer on whichever CPU runs the shell — the ISR
+// owns rxhd, the consumer owns rxtl, TSO orders the rest.
 
 	.code64
 	.section .text
 	.global con_init, con_putc, con_puts, con_puthex
 	.global con_getc, con_lock, con_unlock
+	.global rxbuf, rxhd, rxtl
 
 	.set COM1, 0x3f8
 
@@ -66,14 +71,32 @@ con_puts:			// %rsi -> NUL-terminated
 1:
 	ret
 
-con_getc:			// polled RX -> char in %al
-	movw $COM1+5, %dx
-1:
-	inb %dx, %al
-	testb $1, %al		// data ready?
-	jz 1b
-	movw $COM1, %dx
-	inb %dx, %al
+con_getc:	// IRQ-fed RX ring -> char in %al; the
+1:		// one-shot RX OK line proves the path
+	movl rxtl(%rip), %ecx
+	cmpl rxhd(%rip), %ecx
+	jne 2f
+	sti			// nothing yet: sleep a tick
+	hlt
+	jmp 1b
+2:
+	leaq rxbuf(%rip), %rdx
+	movzbl (%rdx,%rcx), %eax
+	incl %ecx
+	andl $255, %ecx
+	movl %ecx, rxtl(%rip)
+	cmpl $0, rxmsg(%rip)
+	jne 3f
+	movl $1, rxmsg(%rip)
+	pushq %rax		// one-shot proof line
+	cli
+	call con_lock
+	leaq s_rx(%rip), %rsi
+	call con_puts
+	call con_unlock
+	sti
+	popq %rax
+3:
 	ret
 
 con_puthex:			// %rax value, 16 hex digits
@@ -90,7 +113,14 @@ con_puthex:			// %rax value, 16 hex digits
 
 	.section .rodata
 hexdig:	.ascii "0123456789abcdef"
+s_rx:	.asciz "PYROXENE RX OK\r\n"
 
 	.section .data
 	.balign 4
 conlk:	.long 0
+rxhd:	.long 0			// ISR writes (BSP only)
+rxtl:	.long 0			// consumer owns
+rxmsg:	.long 0
+
+	.section .bss
+rxbuf:	.skip 256

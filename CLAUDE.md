@@ -285,10 +285,33 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   same reason and is the reap proof.
 - IRQs: amd64 ticks from the LAPIC timer at
   100 Hz (PIT used only as the calibration one-shot; PICs
-  remapped then FULLY masked; EOI = LAPIC+0xb0).
+  remapped then masked except IRQ4; EOI = LAPIC+0xb0).
   All 16 IRQ gates point at a spurious sink first; gates
   are set via idt_set in trap.s (0x21 is then retargeted
-  to the shootdown stub).
+  to the shootdown stub, 0x24 to the UART RX stub).
+- UART RX (M36) is IRQ-fed into a 256-byte SPSC ring
+  (console.s: ISR owns rxhd, con_getc owns rxtl; full
+  ring DROPS; con_getc prints the one-shot RX OK on its
+  first pop — the proof crosses produce AND consume).
+  amd64: no IOAPIC — IRQ4 rides the 8259 into LVT LINT0
+  (0x350) programmed ExtINT 0x700 on the BSP, 0x10000
+  (masked) on APs; QEMU/firmware do NOT preset LINT0,
+  program it explicitly. The stub EOIs the PIC (0x20 to
+  port 0x20), NEVER the LAPIC (ExtINT skips its ISR).
+  arm64: uart_irq is DTB-parsed ("interrupts" cell1+32,
+  preset 33); gic_spi routes it to the BSP — on v3 write
+  GICD_IGROUPR1 FIRST (SPIs default Group 0: the M27
+  GICR_IGROUPR0 trap again, distributor edition), then
+  ISENABLER1 and IROUTER[irq]=0; v2 is ISENABLER1 + the
+  ITARGETSR byte. THE RULE: only INTID 30 may reach
+  sched_pick — irq_body used to fall into the pick for
+  EVERY non-spurious INTID; a non-tick ISR EOIs and
+  resumes the same frame. rx_drain writes ICR BEFORE
+  draining (a byte landing after the drain re-raises).
+  QEMU's PL011 interrupts on every byte; real FIFOs
+  assert RXIM only at the IFLS level, so IMSC enables
+  RXIM|RTIM (timeout covers sub-trigger bytes) —
+  HARDWARE.md row.
   arm64: GICv2 bases come from the DTB (gicd_base/
   gicc_base; virt: 0x08000000/0x08010000), EL1 physical
   timer is PPI 30, rearmed by

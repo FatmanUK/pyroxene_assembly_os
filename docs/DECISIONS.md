@@ -242,6 +242,31 @@ this way. Append to it whenever a new decision is made.
   compares against its seed, and it exits — one line
   proves park, wakeup, payload integrity and another
   reap/respawn recycling of the slot.
+- **UART RX via the PIC's ExtINT virtual wire, not an
+  IOAPIC** (M36): amd64 has no IOAPIC code and one ISA
+  IRQ does not justify writing it — IRQ4 is unmasked on
+  the otherwise-masked 8259 and LVT LINT0 is programmed
+  ExtINT on the BSP (masked on APs, so the ring has one
+  producer by construction). IOAPIC support is pooled as
+  hardware-era work.
+- **The RX ring is SPSC with no lock**: the BSP ISR owns
+  the head, the consuming shell (slot 0, any CPU) owns
+  the tail; TSO orders amd64, and arm64 pairs a stlr on
+  the head with the consumer's ldar. A full ring drops
+  bytes rather than blocking an ISR.
+- **Only the timer INTID reschedules** (M36 fix): arm64's
+  irq_body used to fall into sched_pick for every
+  non-spurious INTID; the UART (and any unknown) INTID
+  now EOIs and resumes the same frame. An ISR that is not
+  the tick must never pick — it may run nested on any
+  CPU's tick stack discipline.
+- **uart_irq comes from the DTB** like every other
+  discovered value ("interrupts" cell 1 + 32, preset 33),
+  rather than hardcoding QEMU virt's SPI 1.
+- **The RX proof line prints from the consumer**, not the
+  ISR: a one-shot "RX OK" when con_getc pops its first
+  byte proves produce AND consume, and every interactive
+  harness run crosses it before any command executes.
 
 ## Testing philosophy
 
