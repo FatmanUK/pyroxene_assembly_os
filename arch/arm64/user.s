@@ -18,7 +18,7 @@
 	.section .text
 	.global user_load, sys_call, ufault
 	.global ucode, ucode_probe, ucode_exit, ucode_sleep
-	.global ucode_recv, ksend
+	.global ucode_recv, ksend, ucache
 
 user_load:			// task loops -> one pmm page
 	stp x29, x30, [sp, #-16]!
@@ -45,17 +45,22 @@ user_load:			// task loops -> one pmm page
 	str x12, [x11], #8
 	cmp x9, x10
 	b.lo 1b
-	mov x9, x0		// D/I coherence for new code
-2:
-	dc cvau, x9
-	add x9, x9, #64
-	cmp x9, x11
-	b.lo 2b
+	sub x1, x11, x0		// D/I coherence for new code
+	bl ucache
+	ldp x29, x30, [sp], #16
+	ret
+
+ucache:		// x0 base, x1 len: make freshly copied
+	add x10, x0, x1	// code D/I-coherent before it runs
+1:			// (clean lines to PoU, drop stale
+	dc cvau, x0	// I-side). Clobbers x0, x10.
+	add x0, x0, #64
+	cmp x0, x10
+	b.lo 1b
 	dsb ish
 	ic iallu
 	dsb ish
 	isb
-	ldp x29, x30, [sp], #16
 	ret
 
 // Task loops, copied to the shared user code page:

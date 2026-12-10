@@ -265,6 +265,7 @@ cmd_spawn:		// spawn <sel>: uloop in the first
 	call parse_hex	// FREE slot of 1-3, marking the
 	pushq %rbp	// <sel> counter
 	pushq %rbx
+	pushq %r12
 	pushq %r13
 	movq %rax, %r13		// mktask's %r12 seed
 	movl $1, %ebx
@@ -279,7 +280,8 @@ cmd_spawn:		// spawn <sel>: uloop in the first
 	call con_puts
 	jmp 8f
 2:
-	movq ucode(%rip), %rbp	// the uloop blob
+	movq ucode(%rip), %rbp	// the uloop blob, on the
+	movq %rbp, %r12		// shared code page
 	call mktask
 	cli
 	call slot_lock
@@ -296,6 +298,7 @@ cmd_spawn:		// spawn <sel>: uloop in the first
 	call con_puts
 8:
 	popq %r13
+	popq %r12
 	popq %rbx
 	popq %rbp
 	ret

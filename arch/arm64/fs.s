@@ -9,10 +9,13 @@
 // (name + hex size per line), cat <name> (contents,
 // LF -> CRLF). fs_check is the boot proof: it cats
 // boot.txt, whose content IS the "PYROXENE FS OK" line.
-// BSP main thread only (the blk contract).
+// fs_load is the program loader: one file into one fresh
+// pmm page (zeroed tail, D/I-coherent), the task-owned
+// code page of an exec'd task. BSP main thread only (the
+// blk + pmm contracts).
 
 	.section .text
-	.global fs_check, cmd_ls, cmd_cat
+	.global fs_check, cmd_ls, cmd_cat, fs_load
 
 fs_hdr:			// x0 header sector -> w0 0 a
 	stp x29, x30, [sp, #-16]!	// valid header /
@@ -123,17 +126,16 @@ cmd_ls:			// walk the headers: name + size
 	ldp x29, x30, [sp], #16
 	ret
 
-cmd_cat:		// cat <name>: the contents, or ?
-	stp x29, x30, [sp, #-16]!
-	stp x19, x20, [sp, #-16]!
-	stp x21, x22, [sp, #-16]!
-	mov x21, x1		// the <name> argument
+fs_find:	// x0 name -> w0 0 found (x1 first data
+	stp x29, x30, [sp, #-16]!	// sector, x2 size)
+	stp x19, x20, [sp, #-16]!	// / 1 not. Leaves
+	mov x20, x0		// the HEADER in blk_buf.
 	mov x19, #0		// header sector
 1:
 	mov x0, x19
 	bl fs_hdr
 	cbnz w0, 8f		// end: not found
-	mov x0, x21
+	mov x0, x20
 	bl fs_name
 	cbz w0, 2f
 	bl fs_size		// no match: skip the data
@@ -144,18 +146,36 @@ cmd_cat:		// cat <name>: the contents, or ?
 	b 1b
 2:
 	bl fs_size
-	mov x20, x0		// remaining bytes
-	add x19, x19, #1	// first data sector
+	mov x2, x0
+	add x1, x19, #1		// first data sector
+	mov w0, #0
+	b 9f
+8:
+	mov w0, #1
+9:
+	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+cmd_cat:		// cat <name>: the contents, or ?
+	stp x29, x30, [sp, #-16]!
+	stp x19, x20, [sp, #-16]!
+	str x21, [sp, #-16]!
+	mov x0, x1		// the <name> argument
+	bl fs_find
+	cbnz w0, 8f
+	mov x19, x1		// data sector
+	mov x20, x2		// remaining bytes
 3:
 	cbz x20, 9f
 	mov x0, x19
 	bl blk_read
 	cbnz w0, 8f
-	mov x22, #512		// chunk = min(512, left)
-	cmp x20, x22
-	csel x22, x20, x22, lo
-	sub x20, x20, x22
-	mov x0, x22
+	mov x21, #512		// chunk = min(512, left)
+	cmp x20, x21
+	csel x21, x20, x21, lo
+	sub x20, x20, x21
+	mov x0, x21
 	bl fs_put
 	add x19, x19, #1
 	b 3b
@@ -163,8 +183,74 @@ cmd_cat:		// cat <name>: the contents, or ?
 	ldr x0, =e_nof
 	bl con_puts
 9:
+	ldr x21, [sp], #16
+	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+fs_load:	// x0 name -> x0 a fresh page holding the
+	stp x29, x30, [sp, #-16]!	// file, or 0
+	stp x19, x20, [sp, #-16]!	// (missing, > 4096,
+	stp x21, x22, [sp, #-16]!	// pmm full, read
+	bl fs_find			// error). Tail
+	cbnz w0, 8f			// zeroed. BSP main
+	mov x9, #4096			// thread only.
+	cmp x2, x9
+	b.hi 8f
+	mov x19, x1		// first data sector
+	add x20, x2, #511
+	lsr x20, x20, #9	// whole sectors (ustar pads
+	bl pmm_alloc		// data blocks with zeros)
+	cbz x0, 8f
+	mov x21, x0		// the page...
+	mov x22, x0		// ...and the write cursor
+	mov x9, x0		// zero it first: pmm pages
+	add x10, x0, #4096	// are NOT zeroed at alloc
+1:
+	str xzr, [x9], #8
+	cmp x9, x10
+	b.lo 1b
+	bl fs_rdin
+	cbnz w0, 7f
+	mov x0, x21		// D/I coherence before it
+	mov x1, #4096		// runs at EL0 (user_load's
+	bl ucache		// rule)
+	mov x0, x21
+	b 9f
+7:
+	mov x0, x21		// read error: give it back
+	bl pmm_free
+8:
+	mov x0, #0
+9:
 	ldp x21, x22, [sp], #16
 	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+fs_rdin:	// internal: x20 sectors from x19 into x22
+	stp x29, x30, [sp, #-16]!	// -> w0 0 ok / 1
+1:					// read error. Runs on
+	cbz x20, 9f		// fs_load's registers;
+	mov x0, x19		// advances x19/x22.
+	bl blk_read
+	cbnz w0, 8f
+	ldr x9, =blk_buf
+	mov x10, #512
+2:
+	ldr x11, [x9], #8
+	str x11, [x22], #8
+	subs x10, x10, #8
+	b.ne 2b
+	add x19, x19, #1
+	sub x20, x20, #1
+	b 1b
+8:
+	mov w0, #1
+	b 10f
+9:
+	mov w0, #0
+10:
 	ldp x29, x30, [sp], #16
 	ret
 

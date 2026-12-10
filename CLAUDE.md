@@ -450,6 +450,23 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   offset"). Don't name functions b0-b31/h/s/d/q/v/w/x +
   number. Also: mov wide immediates are 16-bit
   (shiftable); 86400 and friends need `ldr =const`.
+- Exec (M38): fs_load (fs.s) loads one file from the
+  ustar disk into one fresh pmm page (zero it FIRST —
+  pmm pages are not zeroed; ustar pads data blocks, so
+  whole-sector copies are safe) and arm64 runs ucache
+  (user.s: dc cvau + ic iallu + isb, factored from
+  user_load) before the page ever runs at EL0. User
+  VA == PA, so programs are PC-relative (uprog.ld links
+  at --defsym UBASE=0; probe.s per arch, objcopy'd flat,
+  tarred into fs.img from build/<arch>/). vm_task takes
+  the code page as an ARGUMENT (%rsi/x1); mktask carries
+  it in %r12/x23 and records it in task_ucode. THE RULE:
+  vm_free never frees 4 KiB leaves, so reap_free must
+  free task_ucode[slot] by hand iff != ucode — the shared
+  blob page survives, a private page would otherwise
+  leak and break the accounting verdict. exec_check
+  (after ipc_check, slot 3) proves the loaded code RAN
+  by the cnt_c mark, then reaps -> EXEC OK.
 - Wall clock (M37, rtc.s per arch): amd64 CMOS 0x70/0x71
   — index bit 7 is the NMI gate (keep clear), wait out
   UIP (status A bit7), read twice until stable, BCD

@@ -111,10 +111,12 @@ vm_fill:			// %rdx = 2 MiB entry count
 4:
 	ret
 
-vm_task:		// %rdi user stack page -> %rax root
-	pushq %rbx
+vm_task:	// %rdi user stack page, %rsi code page
+	pushq %rbx	// -> %rax root
 	pushq %rbp
+	pushq %r12
 	movq %rdi, %rbp		// stack page
+	movq %rsi, %r12		// code page
 	call pmm_alloc		// root = kernel PML4 copy
 	movq %rax, %rbx
 	movq %rax, %rdi
@@ -122,7 +124,7 @@ vm_task:		// %rdi user stack page -> %rax root
 	movl $512, %ecx
 	rep movsq
 	movq %rbx, %rdi
-	movq ucode(%rip), %rsi
+	movq %r12, %rsi
 	movl $0x05, %edx	// code: user read-only+exec
 	call vm_umap
 	movq %rbx, %rdi
@@ -130,6 +132,7 @@ vm_task:		// %rdi user stack page -> %rax root
 	movl $0x07, %edx	// stack: user read-write
 	call vm_umap
 	movq %rbx, %rax
+	popq %r12
 	popq %rbp
 	popq %rbx
 	ret

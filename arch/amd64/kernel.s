@@ -35,7 +35,8 @@ _start:
 	call reap_check		// the dead probe: reclaim +
 	call sleep_check	// respawn; then task B seen
 	call ipc_check		// parked; then a recv task
-	call shell_run		// woken by ksend. shell_run
+	call exec_check		// woken by ksend; then a disk
+	call shell_run		// program runs. shell_run
 1:				// never returns; its 'trap'
 	hlt			// raises the deliberate
 	jmp 1b			// breakpoint

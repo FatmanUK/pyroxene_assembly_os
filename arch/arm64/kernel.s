@@ -102,7 +102,8 @@ entry:
 	bl reap_check		// the dead probe: reclaim +
 	bl sleep_check		// respawn; then task B seen
 	bl ipc_check		// parked; then a recv task
-	bl shell_run		// woken by ksend. shell_run
+	bl exec_check		// woken by ksend; then a disk
+	bl shell_run		// program runs. shell_run
 1:				// never returns; its 'trap'
 	wfe			// raises the deliberate
 	b 1b			// breakpoint

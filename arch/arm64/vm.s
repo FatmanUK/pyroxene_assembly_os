@@ -127,10 +127,12 @@ vm_map_l2:			// x13 GiB index, x14 l2 table
 	b.lo 1b
 	ret
 
-vm_task:		// x0 user stack page -> x0 root
-	stp x29, x30, [sp, #-16]!
+vm_task:	// x0 user stack page, x1 code page ->
+	stp x29, x30, [sp, #-16]!	// x0 root
 	stp x19, x20, [sp, #-16]!
+	str x21, [sp, #-16]!
 	mov x19, x0		// stack page
+	mov x21, x1		// code page
 	bl pmm_alloc		// root = kernel L1 copy
 	mov x20, x0
 	ldr x9, =l1
@@ -142,8 +144,7 @@ vm_task:		// x0 user stack page -> x0 root
 	subs x11, x11, #1
 	b.ne 1b
 	mov x0, x20
-	ldr x9, =ucode
-	ldr x1, [x9]
+	mov x1, x21
 	mov x2, #PG_URO		// code: EL0 read-only+exec
 	bl vm_umap
 	mov x0, x20
@@ -151,6 +152,7 @@ vm_task:		// x0 user stack page -> x0 root
 	mov x2, #PG_URW		// stack: EL0 read-write
 	bl vm_umap
 	mov x0, x20
+	ldr x21, [sp], #16
 	ldp x19, x20, [sp], #16
 	ldp x29, x30, [sp], #16
 	ret

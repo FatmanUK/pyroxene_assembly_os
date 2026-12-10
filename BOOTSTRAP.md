@@ -6,12 +6,12 @@ Goal: a bare-metal assembly OS booting on amd64 and arm64
 (32-bit x86 dropped in M22), developed against QEMU, later
 real hardware via IP-KVM.
 
-Kernel plumbing track COMPLETE (planned and landed
-2026-12-10): M35 IPC send/recv over WAITING, M36
-interrupt-driven UART RX, M37 wall-clock time + shell
-`date`. Next milestones to be decided in Plan Mode from
-the pool in `~/.claude/plans/pyroxene.md`: storage
-follow-ons (writes, modern virtio, real-hardware disk),
+Exec track IN PROGRESS (approved 2026-12-10, live plan
+`~/.claude/plans/pyroxene.md`): programs from disk. M38
+private code pages + the fs_load loader + EXEC OK
+(landed). Next: M39 putc syscall + hello.bin + shell
+`run <file>`; M40 fixed user VA (UBASE 0x4000000000) +
+multi-page programs. Pool unchanged: storage follow-ons,
 IOAPIC; amd64 PCID and board bring-up wait on hardware;
 grow `make prove` with every feature.
 
@@ -19,6 +19,26 @@ grow `make prove` with every feature.
 
 Scaffold landed and smoke-tested (2026-12-07):
 
+- Milestone 38 (2026-12-10): programs from disk, part 1.
+  fs_find (the name walk factored out of cmd_cat) +
+  fs_load (fs.s): one file into one fresh pmm page —
+  zeroed first (pmm pages are not zeroed), whole-sector
+  copies out of blk_buf (ustar zero-pads data blocks),
+  arm64 ucache (dc cvau + ic iallu + isb, factored from
+  user_load) before EL0 ever runs it. vm_task takes the
+  code page as an argument (%rsi/x1), mktask carries it
+  (%r12/x23) into new task_ucode; reap_free frees a
+  private page iff != ucode (vm_free never frees leaves
+  — that identity test is what keeps the shared blob
+  page alive). probe.s per arch: PC-relative (user
+  VA == PA; uprog.ld at --defsym UBASE=0), mark(2) +
+  exit(3), objcopy'd flat and tarred into fs.img from
+  build/<arch>/ (tar takes a second -C). exec_check:
+  snapshot cnt_c, load, run in slot 3, swait ZOMBIE,
+  require cnt_c grew (ran, not merely died), reap with
+  the accounting verdict -> "PYROXENE EXEC OK" on every
+  boot; prove's static check wants probe.bin in both
+  archives and ls lists it.
 - Milestone 37 (2026-12-10): wall-clock time (rtc.s per
   arch, shell `date` = boot rtc_check, one "PYROXENE
   DATE YYYY-MM-DD HH:MM:SS" line over a preset
@@ -412,8 +432,23 @@ Scaffold landed and smoke-tested (2026-12-07):
   on full): `rx_stub`/`rx_drain` (`arch/<arch>/irq.s`)
   with `con_getc` (`console.s`); SPI-to-BSP routing on
   both GIC versions in `gic_spi` (`arch/arm64/irq.s`).
+- Flat-binary program loader (find, zero, whole-sector
+  copy, D/I coherence): `fs_find`/`fs_load` in
+  `arch/<arch>/fs.s` with `ucache`
+  (`arch/arm64/user.s`); the per-task code-page plumbing
+  is `vm_task`(+arg)/`mktask`/`reap_free`
+  (`task_ucode`), proven by `exec_check` (`sched.s`).
 
 ## 5. Tested & Passing Status Confirmation
+
+`./scripts/smoke.sh` and `./scripts/prove.sh` on
+2026-12-10 (milestone 38): all four boots additionally
+assert "PYROXENE EXEC OK" (a probe.bin loaded from the
+data disk ran in its own code page and was reaped clean);
+prove exits 0 with 28 PASS lines — the static check now
+wants probe.bin in both archives and props asserts its
+ls line. amd64 _end 0x52280, kernel.bin 11408 of 16384.
+Prior record:
 
 `./scripts/smoke.sh` and `./scripts/prove.sh` on
 2026-12-10 (milestone 37): all four boots additionally

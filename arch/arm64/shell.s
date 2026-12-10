@@ -315,6 +315,7 @@ cmd_spawn:	// spawn <sel>: uloop in the first FREE
 	stp x29, x30, [sp, #-16]!	// slot of 1-3,
 	stp x19, x20, [sp, #-16]!	// marking cnt <sel>
 	stp x21, x22, [sp, #-16]!
+	stp x23, x24, [sp, #-16]!
 	mov x0, x1
 	bl parse_hex
 	mov x21, x0		// mktask's x19/x20 seed
@@ -330,8 +331,9 @@ cmd_spawn:	// spawn <sel>: uloop in the first FREE
 	bl con_puts
 	b 8f
 2:
-	ldr x9, =ucode		// the uloop blob
-	ldr x20, [x9]
+	ldr x9, =ucode		// the uloop blob, on the
+	ldr x20, [x9]		// shared code page
+	mov x23, x20
 	bl mktask
 	msr daifset, #2
 	bl slot_lock
@@ -348,6 +350,7 @@ cmd_spawn:	// spawn <sel>: uloop in the first FREE
 	ldr x0, =crlf
 	bl con_puts
 8:
+	ldp x23, x24, [sp], #16
 	ldp x21, x22, [sp], #16
 	ldp x19, x20, [sp], #16
 	ldp x29, x30, [sp], #16

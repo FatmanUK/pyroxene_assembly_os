@@ -49,7 +49,8 @@ KBASE_arm64	:= 0x40080000
 # wanted for debugging (gdb symbol files).
 .PRECIOUS: $(B)/%.o $(B)/%/boot.elf $(B)/%/kernel.elf \
 	$(B)/%/boot.bin $(B)/%/kernel.bin \
-	$(B)/%/tramp.elf $(B)/%/tramp.bin
+	$(B)/%/tramp.elf $(B)/%/tramp.bin \
+	$(B)/%/probe.elf $(B)/%/probe.bin
 
 all: amd64 arm64 uefi-amd64 uefi-arm64
 
@@ -102,6 +103,17 @@ $(B)/%/tramp.elf: $(B)/%/tramp.o arch/tramp.ld
 $(B)/%/tramp.bin: $(B)/%/tramp.elf
 	$(OBJCOPY) -O binary $< $@
 
+# Standalone user programs: flat binaries on the data
+# disk, loaded and run by the kernel (fs_load/exec).
+# UBASE 0: PC-relative, they run at their page's address.
+UPROGS	:= probe.bin
+
+$(B)/%/probe.elf: $(B)/%/probe.o arch/uprog.ld
+	$(LLD) -T arch/uprog.ld --defsym UBASE=0 -o $@ $<
+
+$(B)/%/probe.bin: $(B)/%/probe.elf
+	$(OBJCOPY) -O binary $< $@
+
 $(B)/amd64/smp.o: $(B)/amd64/tramp.bin
 
 $(B)/%/kernel.bin: $(B)/%/kernel.elf
@@ -134,14 +146,17 @@ $(B)/%/os.img: $(B)/%/boot.bin $(B)/%/kernel.bin
 	truncate -s $(IMGSZ) $@
 
 # The virtio data disk: a reproducible ustar archive of
-# fs/ (fixed owner/mtime). Same content for both arches.
+# fs/ (fixed owner/mtime) plus the arch's own user
+# programs from build/<arch>/.
 FSFILES	:= $(sort $(notdir $(wildcard fs/*)))
 
-$(B)/%/fs.img: $(addprefix fs/,$(FSFILES))
+$(B)/%/fs.img: $(addprefix fs/,$(FSFILES)) \
+		$(addprefix $(B)/%/,$(UPROGS))
 	@mkdir -p $(@D)
 	tar --format=ustar --owner=0 --group=0 \
 		--numeric-owner --mtime=@0 \
-		-cf $@ -C fs $(FSFILES)
+		-cf $@ -C fs $(FSFILES) \
+		-C $(CURDIR)/$(@D) $(UPROGS)
 
 # ---------------- run / test ------------------------------
 

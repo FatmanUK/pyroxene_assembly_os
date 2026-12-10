@@ -8,12 +8,14 @@
 // capacity all stop it. Shell commands: ls (name + hex
 // size per line), cat <name> (contents, LF -> CRLF).
 // fs_check is the boot proof: it cats boot.txt, whose
-// content IS the "PYROXENE FS OK" line. BSP main thread
-// only (the blk contract).
+// content IS the "PYROXENE FS OK" line. fs_load is the
+// program loader: one file into one fresh pmm page
+// (zeroed tail), the task-owned code page of an exec'd
+// task. BSP main thread only (the blk + pmm contracts).
 
 	.code64
 	.section .text
-	.global fs_check, cmd_ls, cmd_cat
+	.global fs_check, cmd_ls, cmd_cat, fs_load
 
 fs_hdr:			// %rdi header sector -> %rax 0 a
 	call blk_read	// valid header / 1 end or error
@@ -119,12 +121,10 @@ cmd_ls:			// walk the headers: name + size
 	popq %rbp
 	ret
 
-cmd_cat:		// cat <name>: the contents, or ?
-	pushq %rbp
-	pushq %r12
-	pushq %r13
-	pushq %r14
-	movq %rsi, %rbp		// the <name> argument
+fs_find:	// %rsi name -> %eax 0 found (%rdi first
+	pushq %rbp	// data sector, %rdx size) / 1 not.
+	pushq %r12	// Leaves the HEADER in blk_buf.
+	movq %rsi, %rbp		// the name
 	xorl %r12d, %r12d	// header sector
 1:
 	movq %r12, %rdi
@@ -142,8 +142,26 @@ cmd_cat:		// cat <name>: the contents, or ?
 	jmp 1b
 2:
 	call fs_size
-	movq %rax, %r13		// remaining bytes
-	incq %r12		// first data sector
+	movq %rax, %rdx
+	leaq 1(%r12), %rdi	// first data sector
+	xorl %eax, %eax
+	jmp 9f
+8:
+	movl $1, %eax
+9:
+	popq %r12
+	popq %rbp
+	ret
+
+cmd_cat:		// cat <name>: the contents, or ?
+	pushq %r12
+	pushq %r13
+	pushq %r14
+	call fs_find
+	testl %eax, %eax
+	jnz 8f
+	movq %rdi, %r12		// data sector
+	movq %rdx, %r13		// remaining bytes
 3:
 	testq %r13, %r13
 	jz 9f
@@ -166,7 +184,68 @@ cmd_cat:		// cat <name>: the contents, or ?
 	popq %r14
 	popq %r13
 	popq %r12
+	ret
+
+fs_load:	// %rsi name -> %rax a fresh page holding
+	pushq %rbp	// the file, or 0 (missing, > 4096,
+	pushq %r12	// pmm full, read error). The tail is
+	pushq %r13	// zeroed. BSP main thread only.
+	pushq %r14
+	call fs_find
+	testl %eax, %eax
+	jnz 8f
+	cmpq $4096, %rdx
+	ja 8f
+	movq %rdi, %r12		// first data sector
+	leaq 511(%rdx), %r13
+	shrq $9, %r13		// whole sectors (ustar pads
+	call pmm_alloc		// data blocks with zeros)
+	testq %rax, %rax
+	jz 8f
+	movq %rax, %rbp		// the page...
+	movq %rax, %r14		// ...and the write cursor
+	movq %rax, %rdi		// zero it first: pmm pages
+	xorl %eax, %eax		// are NOT zeroed at alloc
+	movl $512, %ecx
+	rep stosq
+	call fs_rdin
+	testl %eax, %eax
+	jz 9f
+	movq %rbp, %rax		// read error: give it back
+	call pmm_free
+8:
+	xorl %eax, %eax
+	jmp 7f
+9:
+	movq %rbp, %rax
+7:
+	popq %r14
+	popq %r13
+	popq %r12
 	popq %rbp
+	ret
+
+fs_rdin:	// internal: %r13 sectors from %r12 into
+1:			// %r14 -> %eax 0 ok / 1 read error.
+	testq %r13, %r13	// Runs on fs_load's registers;
+	jz 9f			// advances %r12/%r14.
+	movq %r12, %rdi
+	call blk_read
+	testl %eax, %eax
+	jnz 8f
+	leaq blk_buf(%rip), %rsi
+	movq %r14, %rdi
+	movl $512, %ecx
+	rep movsb
+	movq %rdi, %r14
+	incq %r12
+	decq %r13
+	jmp 1b
+8:
+	movl $1, %eax
+	ret
+9:
+	xorl %eax, %eax
 	ret
 
 fs_check:	// boot proof: cat boot.txt — its content

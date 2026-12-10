@@ -275,6 +275,31 @@ this way. Append to it whenever a new decision is made.
   other device) and converts with the era-of-400-years
   civil-from-days algorithm. CNTPCT was rejected: it is
   uptime, not wall-clock time.
+- **The task's code page is an explicit argument**
+  (M38: vm_task %rsi/x1, mktask %r12/x23), not a
+  defaulted global the loader would set and reset: the
+  project's style is documented per-routine register
+  contracts, and a hidden parameter invites a stale
+  value between two spawns. Every blob caller passes
+  `ucode`.
+- **Private code pages are freed by the reaper, keyed
+  on identity** (M38): vm_free never frees leaf pages
+  (that rule is what keeps the shared blob page alive),
+  so reap_free frees task_ucode[slot] by hand when it
+  isn't the shared page — no refcount, no flag, just
+  the comparison. The free happens before the
+  accounting verdict, which therefore still balances.
+- **Loaded programs are PC-relative flat binaries**
+  (M38): user VA == PA means a program runs wherever
+  its page lands, so uprog.ld links at UBASE=0 and the
+  binaries avoid absolute addressing. A fixed user VA
+  (and with it multi-page programs) is M40's job, not
+  worth doing twice.
+- **exec_check proves execution, not just death**
+  (M38): the probe program marks cnt_c before exiting;
+  the check snapshots the counter and requires growth.
+  A task that faulted instantly would also die — the
+  mark is what distinguishes "ran" from "was contained".
 - **One DATE line format on both arches** ("PYROXENE
   DATE YYYY-MM-DD HH:MM:SS", digits written over a
   preset template): rtc_check prints it at boot (smoke

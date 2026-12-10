@@ -27,7 +27,7 @@
 	.global sched_init, sched_start, sched_check
 	.global sched_pick, sched_exit, mp_check, reap_check
 	.global sleep_check, slot_lock, reap_free, mktask
-	.global ipc_check
+	.global ipc_check, exec_check
 
 sched_init:
 	stp x29, x30, [sp, #-16]!
@@ -39,9 +39,10 @@ sched_init:
 	str x10, [x9, #32]
 	str x10, [x9, #40]
 	str x10, [x9, #48]
+	ldr x9, =ucode		// all three on the blob page
+	ldr x23, [x9]
 	mov x19, #1		// task A: mark(0)
-	ldr x9, =ucode
-	ldr x20, [x9]
+	mov x20, x23
 	mov x21, #0
 	bl mktask
 	mov x19, #2		// task B: mark(1), then
@@ -170,17 +171,20 @@ sched_exit:
 	b pick_scan		// scan wants READY; main/A/B
 				// keep >= 1)
 
-mktask:			// x19 slot, x20 entry, x21 reg
-	stp x29, x30, [sp, #-16]!	// seed: build one
-	stp x22, x23, [sp, #-16]!	// isolated task
-	ldr x9, =wantw		// no sleep flag nor stale
-	str wzr, [x9, x19, lsl #2]	// message rides over
-	ldr x9, =mfull		// from the slot's last rider
-	str wzr, [x9, x19, lsl #2]
+mktask:		// x19 slot, x20 entry, x21 reg seed, x23
+	stp x29, x30, [sp, #-16]!	// code page (ucode
+	stp x22, x23, [sp, #-16]!	// for blob tasks):
+	ldr x9, =wantw		// build one isolated task. No
+	str wzr, [x9, x19, lsl #2]	// sleep flag nor stale
+	ldr x9, =mfull		// message rides over from the
+	str wzr, [x9, x19, lsl #2]	// slot's last rider.
+	ldr x9, =task_ucode	// the reaper frees a private
+	str x23, [x9, x19, lsl #3]	// code page
 	bl pmm_alloc		// user stack page
 	mov x22, x0
 	ldr x9, =task_ustk	// the reaper frees it
 	str x0, [x9, x19, lsl #3]
+	mov x1, x23		// the task's code page
 	bl vm_task		// own tables -> x0 root
 	orr x0, x0, x19, lsl #48 // ASID = slot (TCR.A1=0)
 	ldr x9, =task_root
@@ -296,6 +300,14 @@ reap_free:	// w0 slot: flush its ASID, free its pages
 	ldr x0, [x9, x19, lsl #3]
 	sub x0, x0, #4096	// kstack holds the stack TOP
 	bl pmm_free
+	ldr x9, =task_ucode	// a private code page
+	ldr x0, [x9, x19, lsl #3]	// (vm_free never frees
+	ldr x9, =ucode		// leaves); the shared blob
+	ldr x10, [x9]		// page lives on
+	cmp x0, x10
+	b.eq 2f
+	bl pmm_free
+2:
 	msr daifset, #2		// slot -> FREE under slock
 	bl slot_lock
 	ldr x9, =state
@@ -322,6 +334,8 @@ respawn:	// task D in the freed slot, recycling its
 	ldr x9, =ucode_exit
 	ldr x20, [x9]
 	mov x21, #2
+	ldr x9, =ucode
+	ldr x23, [x9]
 	bl mktask
 	msr daifset, #2
 	bl slot_lock
@@ -380,6 +394,8 @@ ipc_check:	// a receiver parks in recv; ksend wakes
 	ldr x9, =ucode_recv	// is FREE here.
 	ldr x20, [x9]
 	mov x21, #0xcafe
+	ldr x9, =ucode
+	ldr x23, [x9]
 	bl mktask
 	msr daifset, #2
 	bl slot_lock
@@ -405,6 +421,44 @@ ipc_check:	// a receiver parks in recv; ksend wakes
 	ldr x0, =s_ipc
 	bl lprint
 9:
+	ldp x29, x30, [sp], #16
+	ret
+
+exec_check:	// load probe.bin from the disk into its
+	stp x29, x30, [sp, #-16]!	// own page and run it
+	stp x24, x25, [sp, #-16]!	// in slot 3 (FREE
+	ldr x9, =cnt_c			// here): the loader
+	ldr x24, [x9]			// and the private code
+	ldr x0, =f_prb			// page, proven by a
+	bl fs_load	// mark only it makes and by the reap
+	cbz x0, 9f	// accounting. No disk/file: silent.
+	mov x23, x0		// its own code page...
+	mov x20, x0		// ...entered at its base
+	mov x19, #3
+	mov x21, #0	// seed unused: args are baked in
+	bl mktask
+	msr daifset, #2
+	bl slot_lock
+	ldr x9, =state
+	mov w10, #1		// READY
+	str w10, [x9, #12]
+	ldr x9, =slock
+	stlr wzr, [x9]
+	msr daifclr, #2
+	mov w0, #3		// it exits on its own: ZOMBIE
+	bl swait
+	cbz w0, 9f
+	ldr x9, =cnt_c		// the loaded code RAN
+	ldr x10, [x9]
+	cmp x10, x24
+	b.eq 9f
+	mov w0, #3
+	bl reap_free		// frees the private page too
+	cbz w0, 9f
+	ldr x0, =s_exec
+	bl lprint
+9:
+	ldp x24, x25, [sp], #16
 	ldp x29, x30, [sp], #16
 	ret
 
@@ -508,6 +562,8 @@ s_resp:	.asciz "PYROXENE RESPAWN OK\r\n"
 s_exit:	.asciz "PYROXENE EXIT OK\r\n"
 s_slp:	.asciz "PYROXENE SLEEP OK\r\n"
 s_ipc:	.asciz "PYROXENE IPC OK\r\n"
+s_exec:	.asciz "PYROXENE EXEC OK\r\n"
+f_prb:	.asciz "probe.bin"
 
 	.section .data
 	.global sched_on, cur, task_sp, task_root, cnt_a, cnt_b
@@ -525,6 +581,8 @@ task_root:
 kstack:	.quad 0, 0, 0, 0, 0, 0, 0	// kstack tops, for
 task_ustk:				// the reaper
 	.quad 0, 0, 0, 0, 0, 0, 0	// user stack pages
+task_ucode:
+	.quad 0, 0, 0, 0, 0, 0, 0	// code page per slot
 state:	.long 0, 0, 0, 0, 0, 0, 0	// FREE/READY/RUNNING/
 slock:	.long 0			// ZOMBIE; slock guards all
 	.global twake, wantw	// sleep: wake tick + the lazy

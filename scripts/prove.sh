@@ -25,6 +25,7 @@ BASE=("PYROXENE MEM" "PYROXENE VM OK" "REUSE OK" \
 	"PYROXENE REAP OK" "PYROXENE RESPAWN OK" \
 	"PYROXENE EXIT OK" "PYROXENE SLEEP OK" \
 	"PYROXENE IPC OK" "PYROXENE RX OK" \
+	"PYROXENE EXEC OK" \
 	"PYROXENE DISK OK" "PYROXENE FS OK" \
 	"PYROXENE DATE 2" \
 	"pyx>" "PYROXENE TRAP")
@@ -59,6 +60,8 @@ static_checks() {
 			bad "$f: boot.txt missing"
 		grep -qx 'hello.txt' "$out/tar" || \
 			bad "$f: hello.txt missing"
+		grep -qx 'probe.bin' "$out/tar" || \
+			bad "$f: probe.bin missing"
 		[ $(( $(st $f) % 512 )) = 0 ] || \
 			bad "$f: not sector-sized"
 	done
@@ -303,8 +306,9 @@ props() {
 	# disk roundtrip: sector 0 starts with the first
 	# file's ustar name ("boot.txt" read back LE), and a
 	# read past the capacity must fail, not hang or lie;
-	# fs: ls lists both files with exact sizes, cat
-	# round-trips hello.txt, a missing name answers ?;
+	# fs: ls lists the files (probe.bin's size is
+	# per-arch: name only), cat round-trips hello.txt,
+	# a missing name answers ?;
 	# ipc: of three sends (ok, mailbox busy, bad slot)
 	# exactly the first may say SENT
 	local d
@@ -316,6 +320,7 @@ props() {
 			"PYROXENE DISK ERR" \
 			"boot.txt 000000000000000f" \
 			"hello.txt 000000000000001e" \
+			"probe.bin 00000000000000" \
 			"Hello from the Pyroxene disk." \
 			"PYROXENE SENT" \
 			"$(printf 'z%.0s' $(seq 40))" \

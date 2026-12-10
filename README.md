@@ -80,6 +80,13 @@ the smoke test on every run:
   only advance via syscalls — `int $0x30` / `svc #0`, plus
   the amd64 `syscall`/`sysret` fast path (both exercised
   every boot).
+- **Programs from disk**: the OS runs code it did not boot
+  with — `probe.bin`, a standalone flat binary built per
+  arch and tarred onto the data disk, is loaded into its
+  own task-owned page, run at ring 3 / EL0 in its own
+  address space, and reaped clean (`EXEC OK` on every
+  boot proves the loaded code actually ran, by a counter
+  only it marks, and that its pages all came back).
 - **SMP**: the discovered CPUs — MADT (amd64, INIT/SIPI
   trampoline) or DTB `/cpus` (arm64, PSCI CPU_ON) — are
   woken, up to 3 secondaries; `CPUS <n>` is asserted at

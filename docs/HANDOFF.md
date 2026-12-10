@@ -23,21 +23,21 @@ context.
 
 ## State at last update
 
-- Kernel plumbing track complete (planned with the user
-  and landed 2026-12-10): M35 IPC send/recv over WAITING
-  (`816e2ad`), M36 interrupt-driven UART RX (`161b480`),
-  M37 wall-clock time — CMOS / DTB-discovered PL031 +
-  civil-from-days, shell `date` (the commit carrying
-  this update).
+- Exec track in progress (planned with the user
+  2026-12-10; live plan `~/.claude/plans/pyroxene.md`):
+  programs from disk. M38 landed (the commit carrying
+  this update): fs_find/fs_load, per-task code pages
+  (vm_task arg, mktask %r12/x23, task_ucode freed by
+  reap_free iff private), probe.bin per arch on the data
+  disk, exec_check -> EXEC OK every boot. Next: M39 putc
+  syscall + hello.bin + shell `run <file>`; M40 fixed
+  user VA (UBASE 0x4000000000) + multi-page programs —
+  full designs in the plan file.
 - Gate at this commit: smoke 4/4 boots, prove exit 0
-  with 28 PASS lines (time_checks pins -rtc base and
-  asserts the exact civil date on both arches).
-- No live plan: next milestones come from the pool in
-  `~/.claude/plans/pyroxene.md` (storage follow-ons —
-  writes, modern virtio, real-hardware disk; IOAPIC;
-  amd64 PCID and board bring-up wait on hardware; keep
-  growing prove).
-- Storage track (M32 `25a07f6`, M33 `1ab8ed9`, M34
-  `b6efc7f`) landed before this. M27-31 are pushed
-  through `f86fe20`; M32 onward NOT pushed yet.
+  with 28 PASS lines; amd64 _end 0x52280 (< 0x80000),
+  kernel.bin 11408 (< 16384).
+- Kernel plumbing track M35 `816e2ad`, M36 `161b480`,
+  M37 `bad09b7`; storage track M32 `25a07f6`, M33
+  `1ab8ed9`, M34 `b6efc7f`. Everything through `bad09b7`
+  is pushed; this commit is NOT pushed yet.
 - Working tree at commit: clean.

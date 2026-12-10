@@ -27,17 +27,19 @@
 	.global sched_init, sched_start, sched_check
 	.global sched_pick, sched_exit, mp_check, reap_check
 	.global sleep_check, slot_lock, tlb_shoot, reap_free
-	.global mktask, ipc_check
+	.global mktask, ipc_check, exec_check
 
 sched_init:
 	pushq %rbx
 	pushq %rbp
+	pushq %r12
 	pushq %r13
 	leaq pml4(%rip), %rax	// kernel tables for slot 0
 	movq %rax, task_root(%rip)	// and the idle slots
 	movq %rax, task_root + 32(%rip)
 	movq %rax, task_root + 40(%rip)
 	movq %rax, task_root + 48(%rip)
+	movq ucode(%rip), %r12	// all three on the blob page
 	movl $1, %ebx		// task A: mark(0)
 	movq ucode(%rip), %rbp
 	xorl %r13d, %r13d
@@ -67,6 +69,7 @@ sched_init:
 	jmp 1b
 2:
 	popq %r13
+	popq %r12
 	popq %rbp
 	popq %rbx
 	ret
@@ -131,17 +134,20 @@ pick_scan:
 	movq (%rax,%rdx,8), %rax
 	ret
 
-mktask:			// %ebx slot, %rbp entry, %r13 r12
-	pushq %r14	// seed: build one isolated task
-	leaq wantw(%rip), %rax	// no sleep flag nor stale
-	movl $0, (%rax,%rbx,4)	// message rides over from
-	leaq mfull(%rip), %rax	// the slot's last rider
-	movl $0, (%rax,%rbx,4)
+mktask:		// %ebx slot, %rbp entry, %r13 r12 seed,
+	pushq %r14	// %r12 code page (ucode for blob
+	leaq wantw(%rip), %rax	// tasks): build one isolated
+	movl $0, (%rax,%rbx,4)	// task. No sleep flag nor stale
+	leaq mfull(%rip), %rax	// message rides over from the
+	movl $0, (%rax,%rbx,4)	// slot's last rider.
+	leaq task_ucode(%rip), %rax	// the reaper frees a
+	movq %r12, (%rax,%rbx,8)	// private code page
 	call pmm_alloc		// user stack page
 	movq %rax, %r14
 	leaq task_ustk(%rip), %rcx	// the reaper frees it
 	movq %rax, (%rcx,%rbx,8)
 	movq %rax, %rdi
+	movq %r12, %rsi		// the task's code page
 	call vm_task		// own tables -> %rax root
 	leaq task_root(%rip), %rcx
 	movq %rax, (%rcx,%rbx,8)
@@ -293,6 +299,12 @@ reap_free:	// %edi slot: free its pages -> %eax 1 if
 	movq (%rax,%rbx,8), %rax
 	subq $4096, %rax	// kstack holds the stack TOP
 	call pmm_free
+	leaq task_ucode(%rip), %rax	// a private code page
+	movq (%rax,%rbx,8), %rax	// (vm_free never frees
+	cmpq ucode(%rip), %rax		// leaves); the shared
+	je 2f				// blob page lives on
+	call pmm_free
+2:
 	cli			// slot -> FREE under slock
 	call slot_lock
 	leaq state(%rip), %rax
@@ -312,6 +324,7 @@ respawn:	// task D in the freed slot, recycling
 	movl $3, %ebx	// its pages: mark(2) -> cnt_c, then
 	movq ucode_exit(%rip), %rbp	// exit(3)
 	movl $2, %r13d
+	movq ucode(%rip), %r12
 	call mktask
 	cli
 	call slot_lock
@@ -349,6 +362,7 @@ ipc_check:	// a receiver parks in recv; ksend wakes
 	movl $3, %ebx	// it with the magic; it exits: reap
 	movq ucode_recv(%rip), %rbp	// and print. Slot 3
 	movl $0xcafe, %r13d		// is FREE here.
+	movq ucode(%rip), %r12
 	call mktask
 	cli
 	call slot_lock
@@ -376,6 +390,42 @@ ipc_check:	// a receiver parks in recv; ksend wakes
 	leaq s_ipc(%rip), %rsi
 	jmp lprint
 9:
+	ret
+
+exec_check:	// load probe.bin from the disk into its
+	pushq %r14	// own page and run it in slot 3 (FREE
+	movl cnt_c(%rip), %r14d	// here): the loader and the
+	leaq f_prb(%rip), %rsi	// private code page, proven
+	call fs_load		// by a mark only it makes and
+	testq %rax, %rax	// by the reap accounting.
+	jz 9f		// no disk/file: silent, smoke fails
+	movq %rax, %r12		// its own code page...
+	movq %rax, %rbp		// ...entered at its base
+	movl $3, %ebx
+	xorl %r13d, %r13d	// seed unused: args are baked in
+	call mktask
+	cli
+	call slot_lock
+	movl $1, state + 12(%rip)	// READY
+	movl $0, slock(%rip)
+	sti
+	movl $3, %edi		// it exits on its own: ZOMBIE
+	call swait
+	testl %eax, %eax
+	jz 9f
+	cmpl %r14d, cnt_c(%rip)	// the loaded code RAN
+	je 9f
+	call tlb_shoot
+	testl %eax, %eax
+	jz 9f
+	movl $3, %edi
+	call reap_free		// frees the private page too
+	testl %eax, %eax
+	jz 9f
+	leaq s_exec(%rip), %rsi
+	call lprint
+9:
+	popq %r14
 	ret
 
 sched_start:
@@ -458,6 +508,8 @@ s_shoot:
 s_exit:	.asciz "PYROXENE EXIT OK\r\n"
 s_slp:	.asciz "PYROXENE SLEEP OK\r\n"
 s_ipc:	.asciz "PYROXENE IPC OK\r\n"
+s_exec:	.asciz "PYROXENE EXEC OK\r\n"
+f_prb:	.asciz "probe.bin"
 
 	.section .data
 	.global sched_on, cur, task_sp, kstack, task_root
@@ -473,6 +525,8 @@ task_root:
 	.quad 0, 0, 0, 0, 0, 0, 0	// CR3 per slot
 task_ustk:
 	.quad 0, 0, 0, 0, 0, 0, 0	// user stack pages
+task_ucode:
+	.quad 0, 0, 0, 0, 0, 0, 0	// code page per slot
 state:	.long 0, 0, 0, 0, 0, 0, 0	// FREE/READY/RUNNING/
 slock:	.long 0			// ZOMBIE; slock guards all
 	.global twake, wantw	// sleep: wake tick + the lazy
