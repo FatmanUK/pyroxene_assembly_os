@@ -9,9 +9,10 @@
 // size per line), cat <name> (contents, LF -> CRLF).
 // fs_check is the boot proof: it cats boot.txt, whose
 // content IS the "PYROXENE FS OK" line. fs_load is the
-// program loader: one file into one fresh pmm page
-// (zeroed tail), the task-owned code page of an exec'd
-// task. BSP main thread only (the blk + pmm contracts).
+// program loader: one file into up to 4 fresh pmm pages
+// (plist; zeroed, non-contiguous), the task-owned code
+// pages of an exec'd task, mapped consecutively at
+// UBASE. BSP main thread only (the blk + pmm contracts).
 
 	.code64
 	.section .text
@@ -186,66 +187,100 @@ cmd_cat:		// cat <name>: the contents, or ?
 	popq %r12
 	ret
 
-fs_load:	// %rsi name -> %rax a fresh page holding
-	pushq %rbp	// the file, or 0 (missing, > 4096,
-	pushq %r12	// pmm full, read error). The tail is
-	pushq %r13	// zeroed. BSP main thread only.
-	pushq %r14
+fs_load:	// %rsi name -> %rax the page count (the
+	pushq %rbp	// zeroed pages in plist, to run at
+	pushq %r12	// UBASE), or 0: missing, > 16 KiB,
+	pushq %r13	// pmm full, read error. BSP main
+	pushq %r14	// thread only.
+	pushq %r15
 	call fs_find
 	testl %eax, %eax
 	jnz 8f
-	cmpq $4096, %rdx
+	cmpq $16384, %rdx
 	ja 8f
 	movq %rdi, %r12		// first data sector
 	leaq 511(%rdx), %r13
 	shrq $9, %r13		// whole sectors (ustar pads
-	call pmm_alloc		// data blocks with zeros)
-	testq %rax, %rax
-	jz 8f
-	movq %rax, %rbp		// the page...
-	movq %rax, %r14		// ...and the write cursor
-	movq %rax, %rdi		// zero it first: pmm pages
-	xorl %eax, %eax		// are NOT zeroed at alloc
-	movl $512, %ecx
-	rep stosq
+	leaq 4095(%rdx), %r15	// data blocks with zeros)
+	shrq $12, %r15		// pages
+	xorl %r14d, %r14d	// allocated so far
+1:
+	cmpq %r15, %r14
+	jae 2f
+	call fs_pg		// a zeroed page: pmm pages
+	testq %rax, %rax	// are NOT zeroed at alloc
+	jz 7f
+	incq %r14
+	jmp 1b
+2:
 	call fs_rdin
 	testl %eax, %eax
-	jz 9f
-	movq %rbp, %rax		// read error: give it back
+	jnz 7f
+	movq %r15, %rax		// loaded: the page count
+	jmp 9f
+7:
+	testq %r14, %r14	// unwind what was allocated
+	jz 8f
+	decq %r14
+	leaq plist(%rip), %rax
+	movq (%rax,%r14,8), %rax
 	call pmm_free
+	jmp 7b
 8:
 	xorl %eax, %eax
-	jmp 7f
 9:
-	movq %rbp, %rax
-7:
+	popq %r15
 	popq %r14
 	popq %r13
 	popq %r12
 	popq %rbp
 	ret
 
+fs_pg:		// internal: a zeroed page into
+	call pmm_alloc	// plist[%r14] -> %rax (0 = full)
+	testq %rax, %rax
+	jz 9f
+	leaq plist(%rip), %rcx
+	movq %rax, (%rcx,%r14,8)
+	movq %rax, %rdi
+	pushq %rax
+	xorl %eax, %eax
+	movl $512, %ecx
+	rep stosq
+	popq %rax
+9:
+	ret
+
 fs_rdin:	// internal: %r13 sectors from %r12 into
-1:			// %r14 -> %eax 0 ok / 1 read error.
-	testq %r13, %r13	// Runs on fs_load's registers;
-	jz 9f			// advances %r12/%r14.
-	movq %r12, %rdi
+	pushq %rbp	// the plist pages -> %eax 0 ok / 1
+	xorl %ebp, %ebp	// read error (fs_load's registers).
+1:
+	cmpq %r13, %rbp
+	jae 9f
+	leaq (%r12,%rbp), %rdi
 	call blk_read
 	testl %eax, %eax
 	jnz 8f
+	movq %rbp, %rdi		// dst = plist[s/8] +
+	shrq $3, %rdi		// (s%8)*512
+	leaq plist(%rip), %rax
+	movq (%rax,%rdi,8), %rdi
+	movq %rbp, %rax
+	andq $7, %rax
+	shlq $9, %rax
+	addq %rax, %rdi
 	leaq blk_buf(%rip), %rsi
-	movq %r14, %rdi
 	movl $512, %ecx
 	rep movsb
-	movq %rdi, %r14
-	incq %r12
-	decq %r13
+	incq %rbp
 	jmp 1b
 8:
 	movl $1, %eax
-	ret
+	jmp 7f
 9:
 	xorl %eax, %eax
+7:
+	popq %rbp
 	ret
 
 fs_check:	// boot proof: cat boot.txt — its content
@@ -261,3 +296,8 @@ fs_check:	// boot proof: cat boot.txt — its content
 f_boot:	.asciz "boot.txt"
 e_nof:	.asciz "?\r\n"
 f_nl:	.asciz "\r\n"
+
+	.section .data
+	.global plist		// fs_load's page list (BSP
+	.balign 8		// main thread, like blk_buf)
+plist:	.quad 0, 0, 0, 0

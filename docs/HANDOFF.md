@@ -23,20 +23,25 @@ context.
 
 ## State at last update
 
-- Exec track in progress (planned with the user
-  2026-12-10; live plan `~/.claude/plans/pyroxene.md`):
-  programs from disk. M38 `622b5c3` (fs_find/fs_load,
-  per-task code pages, probe.bin, EXEC OK every boot);
-  M39 landed (the commit carrying this update): syscall
-  7 putc (gate-only, sys_slow split), hello.bin prints
-  its own HELLO OK on every boot, shell `run <file>`
-  (zsweep + spawn_go), prove drives run hello.bin / run
-  nosuch. Next: M40 fixed user VA (UBASE 0x4000000000) +
-  multi-page programs — full design in the plan file.
+- Exec track complete (planned with the user and landed
+  2026-12-10): programs from disk. M38 `622b5c3`
+  (fs_find/fs_load, per-task code pages, probe.bin, EXEC
+  OK); M39 `06f4f8a` (syscall 7 putc gate-only, hello.bin
+  prints HELLO OK, shell `run <file>`); M40 (the commit
+  carrying this update): UBASE 0x4000000000, vm_umapv
+  with non-present-level handling, multi-page loads (cap
+  16 KiB), big.bin prints BIG OK from page 2, fat.bin
+  oversize negative.
 - Gate at this commit: smoke 4/4 boots, prove exit 0
-  with 28 PASS lines.
-- Kernel plumbing track M35 `816e2ad`, M36 `161b480`,
-  M37 `bad09b7`; storage track M32 `25a07f6`, M33
-  `1ab8ed9`, M34 `b6efc7f`. Everything through `bad09b7`
+  with 28 PASS lines; amd64 _end 0x52280 (< 0x80000),
+  kernel.bin 12272 (< 16384).
+- No live plan: next milestones come from the pool in
+  `~/.claude/plans/pyroxene.md` (storage follow-ons —
+  writes, modern virtio, real-hardware disk; IOAPIC;
+  amd64 PCID and board bring-up wait on hardware; keep
+  growing prove).
+- Earlier tracks: M35 `816e2ad`, M36 `161b480`, M37
+  `bad09b7` (plumbing); M32 `25a07f6`, M33 `1ab8ed9`,
+  M34 `b6efc7f` (storage). Everything through `bad09b7`
   is pushed; M38 onward NOT pushed yet.
 - Working tree at commit: clean.

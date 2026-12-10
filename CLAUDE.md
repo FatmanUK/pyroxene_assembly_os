@@ -450,25 +450,40 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   offset"). Don't name functions b0-b31/h/s/d/q/v/w/x +
   number. Also: mov wide immediates are 16-bit
   (shiftable); 86400 and friends need `ldr =const`.
-- Exec (M38): fs_load (fs.s) loads one file from the
-  ustar disk into one fresh pmm page (zero it FIRST —
-  pmm pages are not zeroed; ustar pads data blocks, so
-  whole-sector copies are safe) and arm64 runs ucache
-  (user.s: dc cvau + ic iallu + isb, factored from
-  user_load) before the page ever runs at EL0. User
-  VA == PA, so programs are PC-relative (uprog.ld links
-  at --defsym UBASE=0; probe.s per arch, objcopy'd flat,
-  tarred into fs.img from build/<arch>/). vm_task takes
-  the code page as an ARGUMENT (%rsi/x1); mktask carries
-  it in %r12/x23 and records it in task_ucode. THE RULE:
-  vm_free never frees 4 KiB leaves, so reap_free must
-  free task_ucode[slot] by hand iff != ucode — the shared
-  blob page survives, a private page would otherwise
-  leak and break the accounting verdict. exec_check
-  (after ipc_check, slot 3) proves the loaded code RAN
-  by the cnt_c mark, then reaps -> EXEC OK (M39: via the
-  prun helper, which it runs twice — probe.bin for the
-  verdict, hello.bin for the output path).
+- Exec (M38, reshaped M40): fs_load (fs.s) loads one
+  file from the ustar disk into up to 4 fresh pmm pages
+  (plist; zero each FIRST — pmm pages are not zeroed;
+  ustar pads data blocks, so whole-sector copies are
+  safe; dst = plist[s/8] + (s%8)*512) and arm64 runs
+  ucache (user.s: dc cvau + ic iallu + isb, factored
+  from user_load) on every page before EL0 runs it.
+  Programs link at UBASE = 0x4000000000 (uprog.ld
+  --defsym; per-arch sources objcopy'd flat, tarred into
+  fs.img from build/<arch>/) and their pages map
+  CONSECUTIVELY there from non-contiguous frames —
+  UBASE is unmapped in kernel tables on both arches
+  (amd64 PDPT index 256, above the 64 GiB identity cap;
+  arm64 L1 index 256 in the 39-bit T0SZ=25 space), so no
+  global entry can shadow it (the M19 rule holds free).
+  vm_umapv(root, va, pa, flags) is the general mapper
+  (vm_umap = the va==pa shim); above the identity map
+  the walk meets NON-PRESENT intermediate entries —
+  vm_tnew hangs a fresh zeroed table (amd64 vm_priv/
+  vm_split and the arm64 vm_lvl type test all handle
+  invalid-vs-block-vs-table now; a 0 entry must never be
+  "copied" or "split"). mktask carries code in %r12/x23
+  + count %r15/x24 (0 = blob page at its PA); mkrec logs
+  them in task_ucode (4 quads/slot) + task_ucnt. THE
+  RULE: vm_free never frees 4 KiB leaves, so reap_free
+  frees the slot's ucnt pages by hand (blob = ucnt 0 —
+  the shared page survives; a leak breaks the accounting
+  verdict). Stacks stay PA-mapped; blob tasks stay on
+  the PA-mapped shared page. exec_check (after
+  ipc_check, slot 3) proves the loaded code RAN by the
+  cnt_c mark, then reaps -> EXEC OK, via prun ×3:
+  probe.bin (verdict), hello.bin (putc output), big.bin
+  (two pages: it prints from page 2). fat.bin (17 KiB
+  filler) is the oversize negative: run answers ?.
 - putc (M39, syscall 7, gate/svc only like 3-6): one
   char under con_lock — legal ONLY because gate/svc
   entry runs IRQs-off (the con_lock rule); the amd64

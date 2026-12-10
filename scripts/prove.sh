@@ -26,6 +26,7 @@ BASE=("PYROXENE MEM" "PYROXENE VM OK" "REUSE OK" \
 	"PYROXENE EXIT OK" "PYROXENE SLEEP OK" \
 	"PYROXENE IPC OK" "PYROXENE RX OK" \
 	"PYROXENE EXEC OK" "PYROXENE HELLO OK" \
+	"PYROXENE BIG OK" \
 	"PYROXENE DISK OK" "PYROXENE FS OK" \
 	"PYROXENE DATE 2" \
 	"pyx>" "PYROXENE TRAP")
@@ -64,6 +65,10 @@ static_checks() {
 			bad "$f: probe.bin missing"
 		grep -qx 'hello.bin' "$out/tar" || \
 			bad "$f: hello.bin missing"
+		grep -qx 'big.bin' "$out/tar" || \
+			bad "$f: big.bin missing"
+		grep -qx 'fat.bin' "$out/tar" || \
+			bad "$f: fat.bin missing"
 		[ $(( $(st $f) % 512 )) = 0 ] || \
 			bad "$f: not sector-sized"
 	done
@@ -250,7 +255,11 @@ feed_props() {
 	sleep 0.3
 	printf 'run hello.bin\r'
 	sleep 0.5
+	printf 'run big.bin\r'
+	sleep 0.5
 	printf 'run nosuch\r'
+	sleep 0.3
+	printf 'run fat.bin\r'
 	sleep 0.3
 	printf 'send 1 5\r'
 	sleep 0.3
@@ -325,12 +334,17 @@ props() {
 		[ "$(grep -ac 'PYROXENE HELLO OK' \
 			"$out/$d.log")" -ge 2 ] || \
 			bad "$d: shell run printed no HELLO"
+		[ "$(grep -ac 'PYROXENE BIG OK' \
+			"$out/$d.log")" -ge 2 ] || \
+			bad "$d: shell run printed no BIG"
 		chk $d "PYROXENE READ 7478742e746f6f62" \
 			"PYROXENE DISK ERR" \
 			"boot.txt 000000000000000f" \
 			"hello.txt 000000000000001e" \
 			"probe.bin 00000000000000" \
 			"hello.bin 00000000000000" \
+			"big.bin 0000000000001" \
+			"fat.bin 0000000000004400" \
 			"PYROXENE SPAWNED" \
 			"Hello from the Pyroxene disk." \
 			"PYROXENE SENT" \

@@ -267,6 +267,7 @@ cmd_spawn:		// spawn <sel>: uloop in the first
 	pushq %rbx
 	pushq %r12
 	pushq %r13
+	pushq %r15
 	movq %rax, %r13		// mktask's %r12 seed
 	movl $1, %ebx
 1:
@@ -282,8 +283,10 @@ cmd_spawn:		// spawn <sel>: uloop in the first
 2:
 	movq ucode(%rip), %rbp	// the uloop blob, on the
 	movq %rbp, %r12		// shared code page
+	xorl %r15d, %r15d
 	call spawn_go
 8:
+	popq %r15
 	popq %r13
 	popq %r12
 	popq %rbx
@@ -328,6 +331,7 @@ cmd_run:	// run <file>: a disk program in the first
 	pushq %rbx	// reaped first so run is repeatable
 	pushq %r12
 	pushq %r13
+	pushq %r15
 	movq %rsi, %rbp		// the <file> argument
 	call zsweep
 	movl $1, %ebx
@@ -344,8 +348,9 @@ cmd_run:	// run <file>: a disk program in the first
 	call fs_load
 	testq %rax, %rax
 	jz 8f			// missing / too big / no pmm
-	movq %rax, %r12		// its own code page...
-	movq %rax, %rbp		// ...entered at its base
+	movq %rax, %r15		// the loaded pages...
+	leaq plist(%rip), %r12
+	movabsq $0x4000000000, %rbp	// ...entered at UBASE
 	xorl %r13d, %r13d
 	call spawn_go
 	jmp 7f
@@ -353,6 +358,7 @@ cmd_run:	// run <file>: a disk program in the first
 	leaq e_what(%rip), %rsi
 	call con_puts
 7:
+	popq %r15
 	popq %r13
 	popq %r12
 	popq %rbx

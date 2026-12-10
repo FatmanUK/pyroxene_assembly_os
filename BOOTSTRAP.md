@@ -6,19 +6,42 @@ Goal: a bare-metal assembly OS booting on amd64 and arm64
 (32-bit x86 dropped in M22), developed against QEMU, later
 real hardware via IP-KVM.
 
-Exec track IN PROGRESS (approved 2026-12-10, live plan
-`~/.claude/plans/pyroxene.md`): programs from disk. M38
-private code pages + the fs_load loader + EXEC OK and
-M39 putc syscall + hello.bin + shell `run <file>`
-(landed). Next: M40 fixed user VA (UBASE 0x4000000000) +
-multi-page programs. Pool unchanged: storage follow-ons,
-IOAPIC; amd64 PCID and board bring-up wait on hardware;
-grow `make prove` with every feature.
+Exec track COMPLETE (planned and landed 2026-12-10): M38
+private code pages + the fs_load loader, M39 putc
+syscall + hello.bin + shell `run <file>`, M40 fixed user
+VA (UBASE 0x4000000000) + multi-page programs. Next
+milestones to be decided in Plan Mode from the pool in
+`~/.claude/plans/pyroxene.md`: storage follow-ons
+(writes, modern virtio, real-hardware disk), IOAPIC;
+amd64 PCID and board bring-up wait on hardware; grow
+`make prove` with every feature.
 
 ## 2. State of Play
 
 Scaffold landed and smoke-tested (2026-12-07):
 
+- Milestone 40 (2026-12-10): fixed user VA + multi-page
+  programs. UBASE = 0x4000000000, unmapped in kernel
+  tables on both arches (amd64 PDPT idx 256 above the
+  64 GiB identity cap; arm64 L1 idx 256 in the 39-bit
+  T0SZ=25 space) — the M19 global-TLB rule holds with no
+  new mechanism. vm_umap became the va==pa shim of
+  vm_umapv(root, va, pa, flags); above the identity map
+  the walk meets non-present intermediate entries, which
+  hang fresh zeroed tables (vm_tnew; amd64 vm_priv/
+  vm_split grew present tests, the arm64 per-level
+  dispatch is vm_lvl: invalid/block/table). fs_load
+  loads up to 4 non-contiguous pmm pages (plist) mapped
+  consecutively at UBASE; mktask takes list+count
+  (%r12+%r15 / x23+x24, count 0 = blob page at its PA;
+  mkrec logs task_ucode 4-quads + task_ucnt); reap_free
+  frees ucnt pages. Stacks stay PA-mapped; blob tasks
+  stay on the shared PA page. big.bin (2 pages, entry
+  jump over a page of padding) prints BIG OK from page
+  2 — the multi-page proof on all four boots; fat.bin
+  (17 KiB filler) is the oversize negative (run -> ?).
+  prove drives run big.bin (BIG OK >= 2) and run
+  fat.bin; the static check wants both in the archives.
 - Milestone 39 (2026-12-10): programs from disk speak.
   Syscall 7 = putc (char %rdi/x0 -> 0), gate/svc only
   like 3-6: gate entry runs IRQs-off, the one condition
@@ -463,8 +486,23 @@ Scaffold landed and smoke-tested (2026-12-07):
   `arch/<arch>/user.s`; shell program launch with
   ZOMBIE sweep: `cmd_run`/`zsweep`/`spawn_go` in
   `arch/<arch>/shell.s`.
+- General user mapper with non-present level handling:
+  `vm_umapv`/`vm_tnew` (+ amd64 `vm_priv`/`vm_split`
+  present tests, arm64 `vm_lvl` invalid/block/table
+  dispatch) and the UBASE list mapper `vm_ulist` in
+  `arch/<arch>/vm.s`.
 
 ## 5. Tested & Passing Status Confirmation
+
+`./scripts/smoke.sh` and `./scripts/prove.sh` on
+2026-12-10 (milestone 40): all four boots additionally
+assert "PYROXENE BIG OK" — a two-page program printing
+from its second page at UBASE+4096; prove exits 0 with
+28 PASS lines — props drives `run big.bin` (BIG OK >= 2
+per log) and `run fat.bin` (the oversize ?), the static
+check wants big.bin and fat.bin in both archives, ls
+lists them (fat.bin at its exact 0x4400). amd64 _end
+0x52280, kernel.bin 12272 of 16384. Prior record:
 
 `./scripts/smoke.sh` and `./scripts/prove.sh` on
 2026-12-10 (milestone 39): all four boots additionally

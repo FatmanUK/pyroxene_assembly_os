@@ -320,6 +320,35 @@ this way. Append to it whenever a new decision is made.
   reaps it — zsweep makes run repeatable; and loading
   before knowing a slot exists would leak the code page
   on the full-table path.
+- **UBASE is 0x4000000000, far above every kernel
+  mapping** (M40): an identity-range user VA risks
+  colliding with whatever physical page pmm hands out
+  next; 256 GiB is unmapped in the kernel tables of both
+  arches (amd64 PDPT index 256 — the identity map caps
+  at 64 GiB; arm64 L1 index 256 of the 39-bit T0SZ=25
+  space), so the M19 global-TLB rule is satisfied with
+  no new mechanism: no global entry can cover a user VA.
+- **vm_umapv over a separate high-VA mapper** (M40): one
+  general (root, va, pa, flags) walk, with vm_umap kept
+  as the va==pa shim — the identity form is the
+  degenerate call, not a second code path. The walk
+  learns one new case everywhere: a NON-PRESENT
+  intermediate entry (impossible inside the identity
+  map, the norm above it) hangs a fresh zeroed table
+  (vm_tnew) — "copying" or "splitting" a zero entry
+  would map garbage.
+- **Multi-page programs use non-contiguous frames mapped
+  consecutively at UBASE** (M40): a contiguous-frame
+  allocator would be new pmm machinery for no gain; the
+  MMU is the contiguity. Cap 16 KiB (4 pages, a static
+  plist): programs are test riders, not an ABI promise.
+- **Stacks stay PA-mapped and blob tasks stay on the
+  PA-mapped shared page** (M40): stacks are data (SP
+  arrives in the seeded frame — nothing in a program
+  addresses its own stack absolutely), and the blob
+  loops are PC-relative with their reap keyed on
+  ucnt=0; moving either to UBASE would churn proven
+  paths for no proof.
 - **One DATE line format on both arches** ("PYROXENE
   DATE YYYY-MM-DD HH:MM:SS", digits written over a
   preset template): rtc_check prints it at boot (smoke

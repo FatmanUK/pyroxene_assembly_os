@@ -34,12 +34,14 @@ sched_init:
 	pushq %rbp
 	pushq %r12
 	pushq %r13
+	pushq %r15
 	leaq pml4(%rip), %rax	// kernel tables for slot 0
 	movq %rax, task_root(%rip)	// and the idle slots
 	movq %rax, task_root + 32(%rip)
 	movq %rax, task_root + 40(%rip)
 	movq %rax, task_root + 48(%rip)
 	movq ucode(%rip), %r12	// all three on the blob page
+	xorl %r15d, %r15d
 	movl $1, %ebx		// task A: mark(0)
 	movq ucode(%rip), %rbp
 	xorl %r13d, %r13d
@@ -68,6 +70,7 @@ sched_init:
 	incl %ecx
 	jmp 1b
 2:
+	popq %r15
 	popq %r13
 	popq %r12
 	popq %rbp
@@ -135,19 +138,19 @@ pick_scan:
 	ret
 
 mktask:		// %ebx slot, %rbp entry, %r13 r12 seed,
-	pushq %r14	// %r12 code page (ucode for blob
-	leaq wantw(%rip), %rax	// tasks): build one isolated
-	movl $0, (%rax,%rbx,4)	// task. No sleep flag nor stale
-	leaq mfull(%rip), %rax	// message rides over from the
-	movl $0, (%rax,%rbx,4)	// slot's last rider.
-	leaq task_ucode(%rip), %rax	// the reaper frees a
-	movq %r12, (%rax,%rbx,8)	// private code page
-	call pmm_alloc		// user stack page
-	movq %rax, %r14
+	pushq %r14	// %r12 code page (blob: ucode, %r15
+	leaq wantw(%rip), %rax	// 0) or page list (%r15 its
+	movl $0, (%rax,%rbx,4)	// length): build one isolated
+	leaq mfull(%rip), %rax	// task. No sleep flag nor stale
+	movl $0, (%rax,%rbx,4)	// message rides over from the
+	call mkrec		// slot's last rider; mkrec logs
+	call pmm_alloc		// the code pages for the reaper.
+	movq %rax, %r14		// user stack page:
 	leaq task_ustk(%rip), %rcx	// the reaper frees it
 	movq %rax, (%rcx,%rbx,8)
 	movq %rax, %rdi
-	movq %r12, %rsi		// the task's code page
+	movq %r12, %rsi		// the task's code page / list
+	movq %r15, %rdx		// (0 = blob at its PA)
 	call vm_task		// own tables -> %rax root
 	leaq task_root(%rip), %rcx
 	movq %rax, (%rcx,%rbx,8)
@@ -161,6 +164,29 @@ mktask:		// %ebx slot, %rbp entry, %r13 r12 seed,
 	leaq task_sp(%rip), %rcx
 	movq %rax, (%rcx,%rbx,8)
 	popq %r14
+	ret
+
+mkrec:		// internal (mktask's regs): record the
+	leaq task_ucnt(%rip), %rax	// %r15 code pages
+	movl %r15d, (%rax,%rbx,4)	// (list %r12; 0 ->
+	movq %rbx, %rdx			// the one blob page)
+	shlq $5, %rdx			// for the reaper
+	leaq task_ucode(%rip), %rax
+	addq %rdx, %rax		// the slot's 4-quad row
+	testq %r15, %r15
+	jnz 1f
+	movq %r12, (%rax)	// blob: shared, never freed
+	ret
+1:
+	xorl %ecx, %ecx
+2:
+	cmpq %r15, %rcx
+	jae 9f
+	movq (%r12,%rcx,8), %rdx
+	movq %rdx, (%rax,%rcx,8)
+	incq %rcx
+	jmp 2b
+9:
 	ret
 
 seed:				// %rax ktop, %rdx entry,
@@ -288,7 +314,9 @@ tlb_shoot:	// flush the dead task's entries on every
 
 reap_free:	// %edi slot: free its pages -> %eax 1 if
 	pushq %rbx	// the accounting balances (only slot
-	movslq %edi, %rbx	// 3's baseline is meaningful)
+	pushq %rbp	// 3's baseline is meaningful)
+	pushq %r12
+	movslq %edi, %rbx
 	leaq task_root(%rip), %rax
 	movq (%rax,%rbx,8), %rdi
 	call vm_free		// all its table pages, then
@@ -299,12 +327,21 @@ reap_free:	// %edi slot: free its pages -> %eax 1 if
 	movq (%rax,%rbx,8), %rax
 	subq $4096, %rax	// kstack holds the stack TOP
 	call pmm_free
-	leaq task_ucode(%rip), %rax	// a private code page
-	movq (%rax,%rbx,8), %rax	// (vm_free never frees
-	cmpq ucode(%rip), %rax		// leaves); the shared
-	je 2f				// blob page lives on
-	call pmm_free
+	leaq task_ucnt(%rip), %rax	// private code pages
+	movl (%rax,%rbx,4), %ebp	// (vm_free never frees
+	movq %rbx, %r12			// leaves; the shared
+	shlq $5, %r12			// blob page is ucnt 0)
+	leaq task_ucode(%rip), %rax
+	addq %rax, %r12
 2:
+	testl %ebp, %ebp
+	jz 4f
+	movq (%r12), %rax
+	call pmm_free
+	addq $8, %r12
+	decl %ebp
+	jmp 2b
+4:
 	cli			// slot -> FREE under slock
 	call slot_lock
 	leaq state(%rip), %rax
@@ -317,6 +354,8 @@ reap_free:	// %edi slot: free its pages -> %eax 1 if
 	jne 1f
 	movl $1, %eax
 1:
+	popq %r12
+	popq %rbp
 	popq %rbx
 	ret
 
@@ -325,6 +364,7 @@ respawn:	// task D in the freed slot, recycling
 	movq ucode_exit(%rip), %rbp	// exit(3)
 	movl $2, %r13d
 	movq ucode(%rip), %r12
+	xorl %r15d, %r15d
 	call mktask
 	cli
 	call slot_lock
@@ -363,6 +403,7 @@ ipc_check:	// a receiver parks in recv; ksend wakes
 	movq ucode_recv(%rip), %rbp	// and print. Slot 3
 	movl $0xcafe, %r13d		// is FREE here.
 	movq ucode(%rip), %r12
+	xorl %r15d, %r15d
 	call mktask
 	cli
 	call slot_lock
@@ -396,8 +437,9 @@ prun:		// %rsi name: load it, run it in slot 3
 	call fs_load	// (FREE here), wait for its exit,
 	testq %rax, %rax	// flush and reap -> %eax the
 	jz 8f			// accounting verdict / 0.
-	movq %rax, %r12		// its own code page...
-	movq %rax, %rbp		// ...entered at its base
+	movq %rax, %r15		// the loaded pages...
+	leaq plist(%rip), %r12
+	movabsq $0x4000000000, %rbp	// ...entered at UBASE
 	movl $3, %ebx
 	xorl %r13d, %r13d	// seed unused: args are baked in
 	call mktask
@@ -430,6 +472,10 @@ exec_check:	// run the first strangers. probe.bin
 	je 9f
 	leaq f_hlo(%rip), %rsi
 	call prun
+	testl %eax, %eax
+	jz 9f
+	leaq f_big(%rip), %rsi	// big.bin spans two pages:
+	call prun		// it prints from page 2
 	testl %eax, %eax
 	jz 9f
 	leaq s_exec(%rip), %rsi
@@ -521,6 +567,7 @@ s_ipc:	.asciz "PYROXENE IPC OK\r\n"
 s_exec:	.asciz "PYROXENE EXEC OK\r\n"
 f_prb:	.asciz "probe.bin"
 f_hlo:	.asciz "hello.bin"
+f_big:	.asciz "big.bin"
 
 	.section .data
 	.global sched_on, cur, task_sp, kstack, task_root
@@ -537,7 +584,9 @@ task_root:
 task_ustk:
 	.quad 0, 0, 0, 0, 0, 0, 0	// user stack pages
 task_ucode:
-	.quad 0, 0, 0, 0, 0, 0, 0	// code page per slot
+	.fill 28, 8, 0		// 4 code pages per slot
+task_ucnt:
+	.long 0, 0, 0, 0, 0, 0, 0	// how many are private
 state:	.long 0, 0, 0, 0, 0, 0, 0	// FREE/READY/RUNNING/
 slock:	.long 0			// ZOMBIE; slock guards all
 	.global twake, wantw	// sleep: wake tick + the lazy

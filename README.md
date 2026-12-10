@@ -83,13 +83,17 @@ the smoke test on every run:
 - **Programs from disk**: the OS runs code it did not boot
   with — standalone flat binaries built per arch and
   tarred onto the data disk are loaded into task-owned
-  pages, run at ring 3 / EL0 in their own address
+  pages (up to 16 KiB, non-contiguous frames mapped
+  consecutively at a fixed user VA clear of every kernel
+  mapping), run at ring 3 / EL0 in their own address
   spaces, and reaped clean. `probe.bin` proves the
   loader (`EXEC OK`: a counter only it marks grew and
   every page came back); `hello.bin` prints its own
-  `HELLO OK` line through the putc syscall on every
-  boot, and the shell's `run <file>` starts any program
-  on the disk (missing names answer `?`).
+  `HELLO OK` line through the putc syscall; `big.bin`
+  spans two pages and prints `BIG OK` from the second —
+  all three on every boot. The shell's `run <file>`
+  starts any program on the disk (missing names and
+  oversize files answer `?`).
 - **SMP**: the discovered CPUs — MADT (amd64, INIT/SIPI
   trampoline) or DTB `/cpus` (arm64, PSCI CPU_ON) — are
   woken, up to 3 secondaries; `CPUS <n>` is asserted at

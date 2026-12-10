@@ -334,6 +334,7 @@ cmd_spawn:	// spawn <sel>: uloop in the first FREE
 	ldr x9, =ucode		// the uloop blob, on the
 	ldr x20, [x9]		// shared code page
 	mov x23, x20
+	mov x24, #0
 	bl spawn_go
 8:
 	ldp x23, x24, [sp], #16
@@ -401,8 +402,9 @@ cmd_run:	// run <file>: a disk program in the first
 	mov x0, x22
 	bl fs_load
 	cbz x0, 8f		// missing / too big / no pmm
-	mov x23, x0		// its own code page...
-	mov x20, x0		// ...entered at its base
+	mov x24, x0		// the loaded pages...
+	ldr x23, =plist
+	ldr x20, =0x4000000000	// ...entered at UBASE
 	mov x21, #0
 	bl spawn_go
 	b 7f

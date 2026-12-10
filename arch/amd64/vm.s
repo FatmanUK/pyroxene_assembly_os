@@ -111,38 +111,76 @@ vm_fill:			// %rdx = 2 MiB entry count
 4:
 	ret
 
-vm_task:	// %rdi user stack page, %rsi code page
-	pushq %rbx	// -> %rax root
-	pushq %rbp
-	pushq %r12
+vm_task:	// %rdi user stack page, %rsi blob code
+	pushq %rbx	// page (%rdx 0) or page list (%rdx
+	pushq %rbp	// its length) -> %rax root. A list
+	pushq %r12	// maps at UBASE+i*4K, the blob page
+	pushq %r13	// at its own PA.
 	movq %rdi, %rbp		// stack page
-	movq %rsi, %r12		// code page
+	movq %rsi, %r12		// code page / list
+	movq %rdx, %r13		// length (0 = blob)
 	call pmm_alloc		// root = kernel PML4 copy
 	movq %rax, %rbx
 	movq %rax, %rdi
 	leaq pml4(%rip), %rsi
 	movl $512, %ecx
 	rep movsq
-	movq %rbx, %rdi
+	testq %r13, %r13
+	jnz 2f
+	movq %rbx, %rdi		// the blob page, at its PA
 	movq %r12, %rsi
 	movl $0x05, %edx	// code: user read-only+exec
 	call vm_umap
+	jmp 3f
+2:
+	call vm_ulist		// the list, at UBASE
+3:
 	movq %rbx, %rdi
 	movq %rbp, %rsi
 	movl $0x07, %edx	// stack: user read-write
 	call vm_umap
 	movq %rbx, %rax
+	popq %r13
 	popq %r12
 	popq %rbp
 	popq %rbx
 	ret
 
-vm_umap:		// %rdi root, %rsi page, %rdx leaf
-	pushq %rbx	// flags: map page user-visible
+vm_ulist:	// internal (vm_task's regs): map the %r13
+	pushq %r14	// pages of list %r12 at UBASE on root
+	xorl %r14d, %r14d	// %rbx, EL0-RO+exec
+1:
+	cmpq %r13, %r14
+	jae 9f
+	movabsq $0x4000000000, %rsi	// UBASE
+	movq %r14, %rax
+	shlq $12, %rax
+	addq %rax, %rsi
+	movq (%r12,%r14,8), %rdx
+	movl $0x05, %ecx
+	movq %rbx, %rdi
+	call vm_umapv
+	incq %r14
+	jmp 1b
+9:
+	popq %r14
+	ret
+
+vm_umap:	// %rdi root, %rsi page, %rdx leaf flags:
+	movq %rdx, %rcx		// the identity form of
+	movq %rsi, %rdx		// vm_umapv — va == pa
+	jmp vm_umapv
+
+vm_umapv:	// %rdi root, %rsi va, %rdx pa, %rcx leaf
+	pushq %rbx	// flags: map pa at va, user-visible
+	pushq %rbp
 	pushq %r12
-	movq %rsi, %rbx		// page
-	movq %rdx, %r12		// leaf flags
-	xorl %ecx, %ecx		// PML4 index 0 (< 512 GiB)
+	movq %rsi, %rbx		// va: picks every index
+	movq %rdx, %rbp		// pa: lands in the leaf
+	movq %rcx, %r12		// leaf flags
+	movq %rbx, %rcx
+	shrq $39, %rcx
+	andq $511, %rcx
 	call vm_priv		// -> private PDPT
 	movq %rax, %rdi
 	movq %rbx, %rcx
@@ -157,17 +195,34 @@ vm_umap:		// %rdi root, %rsi page, %rdx leaf
 	movq %rbx, %rcx
 	shrq $12, %rcx
 	andq $511, %rcx
-	orq %r12, %rbx
-	movq %rbx, (%rax,%rcx,8)
+	orq %r12, %rbp
+	movq %rbp, (%rax,%rcx,8)
 	popq %r12
+	popq %rbp
 	popq %rbx
 	ret
 
-vm_priv:		// %rdi table, %rcx index: make the
-	pushq %rbx	// child private -> %rax child; the
-	pushq %rbp	// entry gains U/S (leaves decide)
-	leaq (%rdi,%rcx,8), %rbp
-	movq (%rbp), %rax
+vm_tnew:	// internal: a fresh zeroed table, hung
+	call pmm_alloc	// into the slot at (%rbp) -> %rax
+	movq %rax, %rdi	// (the entry was non-present: above
+	movq %rax, %rbx	// the identity map)
+	xorl %eax, %eax
+	movl $512, %ecx
+	rep stosq
+	movq %rbx, %rax
+	movq %rax, (%rbp)
+	ret
+
+vm_priv:	// %rdi table, %rcx index: make the child
+	pushq %rbx	// private -> %rax child; the entry
+	pushq %rbp	// gains U/S (leaves decide). A non-
+	leaq (%rdi,%rcx,8), %rbp	// present entry
+	movq (%rbp), %rax	// starts a fresh zeroed table
+	testq $1, %rax
+	jnz 2f
+	call vm_tnew
+	jmp 1f
+2:
 	movq $0x000ffffffffff000, %rbx
 	andq %rbx, %rax
 	cmpq pstart(%rip), %rax
@@ -186,11 +241,16 @@ vm_priv:		// %rdi table, %rcx index: make the
 	popq %rbx
 	ret
 
-vm_split:		// %rdi PD, %rcx index: 2 MiB block
-	pushq %rbx	// -> supervisor 4 KiB PT -> %rax
-	pushq %rbp
-	leaq (%rdi,%rcx,8), %rbp
-	movq (%rbp), %rax
+vm_split:	// %rdi PD, %rcx index: the entry's 4 KiB
+	pushq %rbx	// PT -> %rax — split a 2 MiB block,
+	pushq %rbp	// adopt a table, or start a fresh
+	leaq (%rdi,%rcx,8), %rbp	// zeroed one (non-
+	movq (%rbp), %rax		// present entry)
+	testq $1, %rax
+	jnz 3f
+	call vm_tnew
+	jmp 2f
+3:
 	testq $0x80, %rax	// already split?
 	jz 2f
 	movq $0x000fffffffe00000, %rbx

@@ -51,7 +51,8 @@ KBASE_arm64	:= 0x40080000
 	$(B)/%/boot.bin $(B)/%/kernel.bin \
 	$(B)/%/tramp.elf $(B)/%/tramp.bin \
 	$(B)/%/probe.elf $(B)/%/probe.bin \
-	$(B)/%/hello.elf $(B)/%/hello.bin
+	$(B)/%/hello.elf $(B)/%/hello.bin \
+	$(B)/%/big.elf $(B)/%/big.bin $(B)/%/fat.bin
 
 all: amd64 arm64 uefi-amd64 uefi-arm64
 
@@ -105,21 +106,36 @@ $(B)/%/tramp.bin: $(B)/%/tramp.elf
 	$(OBJCOPY) -O binary $< $@
 
 # Standalone user programs: flat binaries on the data
-# disk, loaded and run by the kernel (fs_load/exec).
-# UBASE 0: PC-relative, they run at their page's address.
-UPROGS	:= hello.bin probe.bin
+# disk, loaded page by page and run at UBASE by the
+# kernel (fs_load/exec; cap 16 KiB). fat.bin is the
+# oversize negative: filler past the cap, no code.
+UBASE	:= 0x4000000000
+UPROGS	:= big.bin fat.bin hello.bin probe.bin
 
 $(B)/%/probe.elf: $(B)/%/probe.o arch/uprog.ld
-	$(LLD) -T arch/uprog.ld --defsym UBASE=0 -o $@ $<
+	$(LLD) -T arch/uprog.ld --defsym UBASE=$(UBASE) \
+		-o $@ $<
 
 $(B)/%/hello.elf: $(B)/%/hello.o arch/uprog.ld
-	$(LLD) -T arch/uprog.ld --defsym UBASE=0 -o $@ $<
+	$(LLD) -T arch/uprog.ld --defsym UBASE=$(UBASE) \
+		-o $@ $<
+
+$(B)/%/big.elf: $(B)/%/big.o arch/uprog.ld
+	$(LLD) -T arch/uprog.ld --defsym UBASE=$(UBASE) \
+		-o $@ $<
 
 $(B)/%/probe.bin: $(B)/%/probe.elf
 	$(OBJCOPY) -O binary $< $@
 
 $(B)/%/hello.bin: $(B)/%/hello.elf
 	$(OBJCOPY) -O binary $< $@
+
+$(B)/%/big.bin: $(B)/%/big.elf
+	$(OBJCOPY) -O binary $< $@
+
+$(B)/%/fat.bin:
+	@mkdir -p $(@D)
+	head -c 17408 /dev/zero > $@
 
 $(B)/amd64/smp.o: $(B)/amd64/tramp.bin
 

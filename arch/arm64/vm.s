@@ -127,12 +127,13 @@ vm_map_l2:			// x13 GiB index, x14 l2 table
 	b.lo 1b
 	ret
 
-vm_task:	// x0 user stack page, x1 code page ->
-	stp x29, x30, [sp, #-16]!	// x0 root
-	stp x19, x20, [sp, #-16]!
-	str x21, [sp, #-16]!
+vm_task:	// x0 user stack page, x1 blob code page
+	stp x29, x30, [sp, #-16]!	// (x2 0) or page
+	stp x19, x20, [sp, #-16]!	// list (x2 its
+	stp x21, x22, [sp, #-16]!	// length) -> x0 root
 	mov x19, x0		// stack page
-	mov x21, x1		// code page
+	mov x21, x1		// code page / list
+	mov x22, x2		// length (0 = blob at its PA)
 	bl pmm_alloc		// root = kernel L1 copy
 	mov x20, x0
 	ldr x9, =l1
@@ -143,62 +144,110 @@ vm_task:	// x0 user stack page, x1 code page ->
 	str x12, [x10], #8
 	subs x11, x11, #1
 	b.ne 1b
-	mov x0, x20
+	cbnz x22, 2f
+	mov x0, x20		// the blob page, at its PA
 	mov x1, x21
 	mov x2, #PG_URO		// code: EL0 read-only+exec
 	bl vm_umap
+	b 3f
+2:
+	bl vm_ulist		// the list, at UBASE
+3:
 	mov x0, x20
 	mov x1, x19
 	mov x2, #PG_URW		// stack: EL0 read-write
 	bl vm_umap
 	mov x0, x20
-	ldr x21, [sp], #16
+	ldp x21, x22, [sp], #16
 	ldp x19, x20, [sp], #16
 	ldp x29, x30, [sp], #16
 	ret
 
-vm_umap:		// x0 root, x1 page, x2 leaf bits:
-	stp x29, x30, [sp, #-16]!	// map page EL0-wards
-	stp x22, x23, [sp, #-16]!
+vm_ulist:	// internal (vm_task's regs): map the x22
+	stp x29, x30, [sp, #-16]!	// pages of list x21
+	stp x23, x24, [sp, #-16]!	// at UBASE on root
+	mov x23, #0			// x20, EL0-RO+exec
+1:
+	cmp x23, x22
+	b.hs 9f
+	mov x0, x20
+	ldr x1, =0x4000000000	// UBASE
+	add x1, x1, x23, lsl #12
+	ldr x2, [x21, x23, lsl #3]
+	mov x3, #PG_URO
+	bl vm_umapv
+	add x23, x23, #1
+	b 1b
+9:
+	ldp x23, x24, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+vm_umap:	// x0 root, x1 page, x2 leaf bits: the
+	mov x3, x2	// identity form of vm_umapv —
+	mov x2, x1	// va == pa
+	b vm_umapv
+
+vm_umapv:	// x0 root, x1 va, x2 pa, x3 leaf bits:
+	stp x29, x30, [sp, #-16]!	// map pa at va,
+	stp x22, x23, [sp, #-16]!	// EL0-wards
 	stp x24, x25, [sp, #-16]!
 	stp x26, x27, [sp, #-16]!
-	mov x25, x1		// page
-	mov x26, x2		// leaf bits
-	lsr x9, x25, #30	// L1: table-copy or split the
-	and x9, x9, #511	// 1 GiB block to 2 MiB blocks
+	mov x25, x1		// va: picks every index
+	mov x27, x2		// pa: lands in the leaf
+	mov x26, x3		// leaf bits
+	lsr x9, x25, #30	// L1 (1 GiB), then L2
+	and x9, x9, #511	// (2 MiB), then the L3 leaf
 	add x22, x0, x9, lsl #3
 	ldr x0, [x22]
-	and x9, x0, #3
-	cmp x9, #3
-	b.eq 1f
 	mov x23, #0x200000
 	mov x24, #BLK_RAM_NG
-	bl vm_bsplit
-	b 2f
-1:
-	bl vm_tcopy
-2:
-	lsr x9, x25, #21	// L2: same, down to 4 KiB
+	bl vm_lvl
+	lsr x9, x25, #21
 	and x9, x9, #511
 	add x22, x0, x9, lsl #3
 	ldr x0, [x22]
-	and x9, x0, #3
-	cmp x9, #3
-	b.eq 3f
 	mov x23, #0x1000
 	mov x24, #PG_EL1N
-	bl vm_bsplit
-	b 4f
-3:
-	bl vm_tcopy
-4:
-	lsr x9, x25, #12	// L3 leaf
+	bl vm_lvl
+	lsr x9, x25, #12
 	and x9, x9, #511
-	orr x10, x25, x26
+	orr x10, x27, x26
 	str x10, [x0, x9, lsl #3]
 	ldp x26, x27, [sp], #16
 	ldp x24, x25, [sp], #16
 	ldp x22, x23, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+vm_lvl:		// x0 entry, x22 &slot, x23/x24 the block
+	stp x29, x30, [sp, #-16]!	// step/bits -> x0
+	and x9, x0, #3	// the child table: copied, split
+	cmp x9, #3	// from a block, or fresh (an
+	b.eq 1f		// invalid slot: above the identity
+	cbz x9, 2f	// map)
+	bl vm_bsplit
+	b 9f
+2:
+	bl vm_tnew
+	b 9f
+1:
+	bl vm_tcopy
+9:
+	ldp x29, x30, [sp], #16
+	ret
+
+vm_tnew:	// x22 &slot: a fresh zeroed table -> x0
+	stp x29, x30, [sp, #-16]!
+	bl pmm_alloc
+	mov x10, x0
+	mov x11, #512
+1:
+	str xzr, [x10], #8
+	subs x11, x11, #1
+	b.ne 1b
+	orr x9, x0, #3
+	str x9, [x22]
 	ldp x29, x30, [sp], #16
 	ret
 

@@ -41,6 +41,7 @@ sched_init:
 	str x10, [x9, #48]
 	ldr x9, =ucode		// all three on the blob page
 	ldr x23, [x9]
+	mov x24, #0
 	mov x19, #1		// task A: mark(0)
 	mov x20, x23
 	mov x21, #0
@@ -172,19 +173,19 @@ sched_exit:
 				// keep >= 1)
 
 mktask:		// x19 slot, x20 entry, x21 reg seed, x23
-	stp x29, x30, [sp, #-16]!	// code page (ucode
-	stp x22, x23, [sp, #-16]!	// for blob tasks):
-	ldr x9, =wantw		// build one isolated task. No
-	str wzr, [x9, x19, lsl #2]	// sleep flag nor stale
-	ldr x9, =mfull		// message rides over from the
-	str wzr, [x9, x19, lsl #2]	// slot's last rider.
-	ldr x9, =task_ucode	// the reaper frees a private
-	str x23, [x9, x19, lsl #3]	// code page
-	bl pmm_alloc		// user stack page
-	mov x22, x0
+	stp x29, x30, [sp, #-16]!	// code page (blob:
+	stp x22, x23, [sp, #-16]!	// ucode, x24 0) or
+	ldr x9, =wantw	// page list (x24 its length): build
+	str wzr, [x9, x19, lsl #2]	// one isolated task.
+	ldr x9, =mfull		// No sleep flag nor stale
+	str wzr, [x9, x19, lsl #2]	// message rides over
+	bl mkrec	// from the slot's last rider; mkrec
+	bl pmm_alloc	// logs the code pages for the
+	mov x22, x0	// reaper. User stack page:
 	ldr x9, =task_ustk	// the reaper frees it
 	str x0, [x9, x19, lsl #3]
-	mov x1, x23		// the task's code page
+	mov x1, x23		// the task's code page / list
+	mov x2, x24		// (0 = blob at its PA)
 	bl vm_task		// own tables -> x0 root
 	orr x0, x0, x19, lsl #48 // ASID = slot (TCR.A1=0)
 	ldr x9, =task_root
@@ -201,6 +202,26 @@ mktask:		// x19 slot, x20 entry, x21 reg seed, x23
 	str x0, [x9, x19, lsl #3]
 	ldp x22, x23, [sp], #16
 	ldp x29, x30, [sp], #16
+	ret
+
+mkrec:		// internal (mktask's regs): record the
+	ldr x9, =task_ucnt	// x24 code pages (list x23;
+	str w24, [x9, x19, lsl #2]	// 0 -> the one blob
+	ldr x9, =task_ucode		// page) for the
+	add x9, x9, x19, lsl #5		// reaper — the
+	cbnz x24, 1f			// slot's 4-quad row
+	str x23, [x9]		// blob: shared, never freed
+	ret
+1:
+	mov x10, #0
+2:
+	cmp x10, x24
+	b.hs 9f
+	ldr x11, [x23, x10, lsl #3]
+	str x11, [x9, x10, lsl #3]
+	add x10, x10, #1
+	b 2b
+9:
 	ret
 
 seed:				// x0 ktop, x1 entry, x2 user
@@ -285,7 +306,8 @@ lprint:			// print x0 under the MP lock
 reap_free:	// w0 slot: flush its ASID, free its pages
 	stp x29, x30, [sp, #-16]!	// -> w0 1 if the
 	stp x19, x20, [sp, #-16]!	// accounting balances
-	mov w19, w0	// (only slot 3's baseline matters)
+	stp x21, x22, [sp, #-16]!	// (only slot 3's
+	mov w19, w0			// baseline matters)
 	lsl x0, x19, #48	// the dead task's ASID: kill
 	tlbi aside1is, x0	// its tagged entries on every
 	dsb ish			// CPU (IS = broadcast)
@@ -300,14 +322,17 @@ reap_free:	// w0 slot: flush its ASID, free its pages
 	ldr x0, [x9, x19, lsl #3]
 	sub x0, x0, #4096	// kstack holds the stack TOP
 	bl pmm_free
-	ldr x9, =task_ucode	// a private code page
-	ldr x0, [x9, x19, lsl #3]	// (vm_free never frees
-	ldr x9, =ucode		// leaves); the shared blob
-	ldr x10, [x9]		// page lives on
-	cmp x0, x10
-	b.eq 2f
+	ldr x9, =task_ucnt	// private code pages
+	ldr w21, [x9, x19, lsl #2]	// (vm_free never
+	ldr x20, =task_ucode	// frees leaves; the shared
+	add x20, x20, x19, lsl #5	// blob page is
+2:					// ucnt 0)
+	cbz w21, 4f
+	ldr x0, [x20], #8
 	bl pmm_free
-2:
+	sub w21, w21, #1
+	b 2b
+4:
 	msr daifset, #2		// slot -> FREE under slock
 	bl slot_lock
 	ldr x9, =state
@@ -324,6 +349,7 @@ reap_free:	// w0 slot: flush its ASID, free its pages
 	b.ne 1f
 	mov w0, #1
 1:
+	ldp x21, x22, [sp], #16
 	ldp x19, x20, [sp], #16
 	ldp x29, x30, [sp], #16
 	ret
@@ -336,6 +362,7 @@ respawn:	// task D in the freed slot, recycling its
 	mov x21, #2
 	ldr x9, =ucode
 	ldr x23, [x9]
+	mov x24, #0
 	bl mktask
 	msr daifset, #2
 	bl slot_lock
@@ -396,6 +423,7 @@ ipc_check:	// a receiver parks in recv; ksend wakes
 	mov x21, #0xcafe
 	ldr x9, =ucode
 	ldr x23, [x9]
+	mov x24, #0
 	bl mktask
 	msr daifset, #2
 	bl slot_lock
@@ -428,8 +456,9 @@ prun:		// x0 name: load it, run it in slot 3
 	stp x29, x30, [sp, #-16]!	// (FREE here), wait
 	bl fs_load	// for its exit, reap (the ASID tlbi
 	cbz x0, 8f	// rides reap_free) -> w0 the
-	mov x23, x0	// accounting verdict / 0.
-	mov x20, x0		// entered at its page base
+	mov x24, x0	// accounting verdict / 0.
+	ldr x23, =plist		// the loaded pages...
+	ldr x20, =0x4000000000	// ...entered at UBASE
 	mov x19, #3
 	mov x21, #0	// seed unused: args are baked in
 	bl mktask
@@ -456,17 +485,20 @@ prun:		// x0 name: load it, run it in slot 3
 exec_check:	// run the first strangers. probe.bin
 	stp x29, x30, [sp, #-16]!	// proves the loader
 	stp x24, x25, [sp, #-16]!	// and the private
-	ldr x9, =cnt_c		// code page: a mark only it
-	ldr x24, [x9]		// makes + the reap verdict.
+	ldr x9, =cnt_c		// code pages: a mark only it
+	ldr x25, [x9]		// makes + the reap verdict.
 	ldr x0, =f_prb		// hello.bin proves the putc
 	bl prun			// syscall by printing its own
 	cbz w0, 9f		// line. Any failure: silent,
 	ldr x9, =cnt_c		// smoke fails honestly.
 	ldr x10, [x9]
-	cmp x10, x24		// the loaded code RAN
+	cmp x10, x25		// the loaded code RAN
 	b.eq 9f
 	ldr x0, =f_hlo
 	bl prun
+	cbz w0, 9f
+	ldr x0, =f_big		// big.bin spans two pages:
+	bl prun			// it prints from page 2
 	cbz w0, 9f
 	ldr x0, =s_exec
 	bl lprint
@@ -578,6 +610,7 @@ s_ipc:	.asciz "PYROXENE IPC OK\r\n"
 s_exec:	.asciz "PYROXENE EXEC OK\r\n"
 f_prb:	.asciz "probe.bin"
 f_hlo:	.asciz "hello.bin"
+f_big:	.asciz "big.bin"
 
 	.section .data
 	.global sched_on, cur, task_sp, task_root, cnt_a, cnt_b
@@ -596,7 +629,9 @@ kstack:	.quad 0, 0, 0, 0, 0, 0, 0	// kstack tops, for
 task_ustk:				// the reaper
 	.quad 0, 0, 0, 0, 0, 0, 0	// user stack pages
 task_ucode:
-	.quad 0, 0, 0, 0, 0, 0, 0	// code page per slot
+	.fill 28, 8, 0		// 4 code pages per slot
+task_ucnt:
+	.long 0, 0, 0, 0, 0, 0, 0	// how many are private
 state:	.long 0, 0, 0, 0, 0, 0, 0	// FREE/READY/RUNNING/
 slock:	.long 0			// ZOMBIE; slock guards all
 	.global twake, wantw	// sleep: wake tick + the lazy
