@@ -389,6 +389,19 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   assembler cannot do cross-section arithmetic).
   FileAlignment/SectionAlignment of 8 and one RWX section
   satisfy both OVMF and AAVMF.
+- ustar fs (M34, fs.s per arch): sequential header walk
+  over blk_read into blk_buf — no index, re-walked per
+  command (the disk is tiny); the walk stops on the zero
+  block, a read error or the device's IOERR past capacity,
+  so corrupt images terminate. ls/cat/fs_check are BSP
+  main thread only (the blk single-caller contract);
+  fs_put translates LF -> CRLF for the serial console.
+  fs_check cats boot.txt whose CONTENT is the
+  "PYROXENE FS OK" proof line — editing fs/boot.txt
+  breaks smoke by design.
+- GAS trap: on aarch64 an extended-register ALU operand
+  must name the W register: `add x0, x0, w11, uxtw`
+  (x11 there is rejected).
 - GAS trap: on aarch64, .word emits FOUR bytes — every
   16-bit PE field and GUID half must be .hword. Symptom:
   AAVMF "Not Found" on a file that exists; llvm-readobj

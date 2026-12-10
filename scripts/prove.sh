@@ -24,7 +24,7 @@ BASE=("PYROXENE MEM" "PYROXENE VM OK" "REUSE OK" \
 	"PYROXENE ISOL OK" "PYROXENE SCHED OK" \
 	"PYROXENE REAP OK" "PYROXENE RESPAWN OK" \
 	"PYROXENE EXIT OK" "PYROXENE SLEEP OK" \
-	"PYROXENE DISK OK" \
+	"PYROXENE DISK OK" "PYROXENE FS OK" \
 	"pyx>" "PYROXENE TRAP")
 
 # ---------------- static proofs ---------------------------
@@ -235,6 +235,12 @@ feed_props() {
 	sleep 0.3
 	printf 'read 1000000\r'
 	sleep 0.3
+	printf 'ls\r'
+	sleep 0.3
+	printf 'cat hello.txt\r'
+	sleep 0.3
+	printf 'cat nosuch\r'
+	sleep 0.3
 	printf 'trap\r'
 }
 
@@ -284,11 +290,17 @@ props() {
 	vprops props-arm64 16 build/arm64/kernel.bin
 	# disk roundtrip: sector 0 starts with the first
 	# file's ustar name ("boot.txt" read back LE), and a
-	# read past the capacity must fail, not hang or lie
+	# read past the capacity must fail, not hang or lie;
+	# fs: ls lists both files with exact sizes, cat
+	# round-trips hello.txt, a missing name answers ?
 	local d
 	for d in props-amd64 props-arm64; do
 		chk $d "PYROXENE READ 7478742e746f6f62" \
-			"PYROXENE DISK ERR"
+			"PYROXENE DISK ERR" \
+			"boot.txt 000000000000000f" \
+			"hello.txt 000000000000001e" \
+			"Hello from the Pyroxene disk." \
+			"^?"
 	done
 	# amd64 roundtrip at 5 GiB (-m 6G: RAM 4-10 GiB)
 	run high-amd64 feed_high $Q_A64 -smp 4 -m 6G

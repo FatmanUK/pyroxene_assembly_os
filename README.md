@@ -81,8 +81,15 @@ the smoke test on every run:
   and past the capacity, where the device must report an
   error). On arm64 every DMA buffer is cleaned/invalidated
   to PoC — a no-op under QEMU, required on real hardware.
+- **Filesystem**: the data disk is a plain POSIX ustar
+  archive (built by `tar` from `fs/`), read by a
+  sequential header walk — `ls` and `cat <name>` in the
+  shell, both harness-driven (`FS OK` on every boot is
+  literally the content of `boot.txt`, cat'ed at boot;
+  `cat` of a missing name answers `?`).
 - **Shell**: polled serial monitor (`help ticks mem peek
-  poke ps kill spawn trap`) with task control — `kill`
+  poke read ls cat ps kill spawn trap`) with task
+  control — `kill`
   reaps a running task through the same freeing path as
   the boot-time reaper, `spawn` builds a new one into the
   freed slot (`KILLED`/`SPAWNED`, proven by the harness).

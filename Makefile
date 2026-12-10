@@ -66,7 +66,7 @@ uefi-arm64: $(B)/arm64/esp/EFI/BOOT/BOOTAA64.EFI \
 # Kernel objects, linked in order: entry object first so
 # _start lands at KBASE for the flattened BIOS path.
 KOBJS	:= kernel.o console.o trap.o mem.o vm.o pmm.o \
-	irq.o sched.o shell.o user.o smp.o blk.o
+	irq.o sched.o shell.o user.o smp.o blk.o fs.o
 
 $(B)/%.o: arch/%.s
 	@mkdir -p $(@D)

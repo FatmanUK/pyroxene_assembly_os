@@ -6,9 +6,13 @@ Goal: a bare-metal assembly OS booting on amd64 and arm64
 (32-bit x86 dropped in M22), developed against QEMU, later
 real hardware via IP-KVM.
 
-Storage track underway (plan of 2026-12-10): M32 (virtio
-disk discovery) and M33 (polled virtqueue reads) landed;
-next M34 ustar read-only FS + shell ls/cat. Pool unchanged: amd64 PCID and board
+Storage track COMPLETE (planned and landed 2026-12-10):
+M32 discovery, M33 virtqueue reads, M34 ustar read-only
+FS with shell ls/cat. Next milestones to be decided
+(candidate pool: the deferred kernel-plumbing track —
+IPC over WAITING, interrupt-driven UART RX, wall-clock
+time; amd64 PCID and board bring-up wait on hardware;
+grow `make prove` with every feature). Pool unchanged: amd64 PCID and board
 bring-up wait on hardware; grow `make prove` with every
 feature.
 
@@ -16,6 +20,21 @@ feature.
 
 Scaffold landed and smoke-tested (2026-12-07):
 
+- Milestone 34 (2026-12-10): ustar read-only filesystem
+  (fs.s per arch) over blk_read: sequential header walk
+  (name asciz at 0, octal size at 124, "ustar" at 257,
+  data in following 512-blocks, zero block ends), no
+  index — ls/cat re-walk from sector 0, bounded by the
+  zero block / read error / IOERR. Shell: ls (name + hex
+  size), cat <name> (LF -> CRLF via fs_put; missing name
+  answers "?"). fs_check cats boot.txt at boot and the
+  file's CONTENT is the "PYROXENE FS OK" proof line
+  (walk, match, size, data in one assertion). prove
+  drives ls (both names with exact sizes), the
+  hello.txt cat roundtrip and the missing-name negative
+  on both arches. Trap recorded: aarch64
+  extended-register ALU operands name the W register
+  (add x0, x0, w11, uxtw).
 - Milestone 33 (2026-12-10): virtio-blk reads. One legacy
   split virtqueue per arch in .bss (12 KiB, sized for the
   queue-256 QEMU default — legacy PCI cannot shrink a
@@ -322,18 +341,25 @@ Scaffold landed and smoke-tested (2026-12-07):
   `blk_q`/`blk_desc`/`blk_read` in `arch/<arch>/blk.s`.
 - DMA cache maintenance by line range: `blk_cl` in
   `arch/arm64/blk.s`.
+- ustar header walk, octal parse, bounded cat:
+  `fs_hdr`/`fs_size`/`cmd_ls`/`cmd_cat` in
+  `arch/<arch>/fs.s`.
 
 ## 5. Tested & Passing Status Confirmation
 
 `make smoke` and `make prove` on 2026-12-10 (milestone
-33): all four boots additionally assert
+34): all four boots additionally assert
 "PYROXENE BLK 0000000000000014" (the data disk's exact
-capacity, M32) and "PYROXENE DISK OK" (sector 0 read
-through the virtqueue parses as the ustar header, M33);
-prove exits 0 with 26 PASS lines (ustar static proofs,
-the read 0 roundtrip 7478742e746f6f62 and the
-past-capacity PYROXENE DISK ERR negative on both
-arches). Prior full-detail record:
+capacity, M32), "PYROXENE DISK OK" (sector 0 read
+through the virtqueue parses as the ustar header, M33)
+and "PYROXENE FS OK" (fs_check cats boot.txt — the
+line is the file's content, M34); prove exits 0 with 26
+PASS lines (ustar static proofs; the read-0 roundtrip
+7478742e746f6f62 and the past-capacity PYROXENE DISK
+ERR negative; ls with both names and exact sizes, the
+hello.txt cat roundtrip and the missing-name "?"
+negative — all on both arches). Prior full-detail
+record:
 
 `make smoke` on 2026-12-09 (milestone 30): PASS amd64,
 arm64, uefi-amd64, uefi-arm64 — each asserts banner, MEM

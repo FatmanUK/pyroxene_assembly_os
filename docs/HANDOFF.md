@@ -23,16 +23,19 @@ context.
 
 ## State at last update
 
-- M33 complete (2026-12-10), gated green (smoke 4 boots,
-  now asserting BLK capacity + DISK OK; prove 26 PASS
-  lines incl. the read-0 roundtrip and the past-capacity
-  DISK ERR negative): polled legacy virtqueue reads on
-  both arches (blk_read, tick-bounded; dc civac DMA
-  maintenance on arm64), shell read <sector>. M32
-  (discovery + the ustar data disk on every boot) is the
-  prior commit `25a07f6`; M27-31 are pushed through
-  `f86fe20`; the commit carrying this update is M33.
-- Live plan: storage track in `~/.claude/plans/pyroxene.md`
-  — next M34 ustar read-only FS + shell ls/cat (fs_check
-  cats boot.txt whose content IS "PYROXENE FS OK").
+- Storage track complete (2026-12-10), gated green at
+  every step (smoke 4 boots asserting BLK capacity,
+  DISK OK and FS OK; prove 26 PASS lines incl. the
+  read-0 roundtrip, the past-capacity DISK ERR negative,
+  ls/cat roundtrips and the missing-name negative):
+  M32 virtio-blk discovery `25a07f6`, M33 polled legacy
+  virtqueue reads `1ab8ed9`, M34 ustar read-only FS +
+  shell ls/cat (the commit carrying this update).
+  M27-31 are pushed through `f86fe20`; M32-34 are NOT
+  pushed yet.
+- No live plan: next milestones come from the pool in
+  `~/.claude/plans/pyroxene.md` (deferred kernel-plumbing
+  track: IPC over WAITING, interrupt-driven UART RX,
+  wall-clock time; amd64 PCID and board bring-up wait on
+  hardware; keep growing prove).
 - Working tree at commit: clean.

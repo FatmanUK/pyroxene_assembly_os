@@ -373,8 +373,10 @@ s_cc:	.asciz " c="
 s_kill:	.asciz "PYROXENE KILLED "
 s_spwn:	.asciz "PYROXENE SPAWNED "
 e_what:	.asciz "?\r\n"
-h_txt:	.asciz "help ticks mem peek <a> poke <a> <v> read <s> ps kill <n> spawn <n> trap\r\n"
+h_txt:	.asciz "help ticks mem peek <a> poke <a> <v> read <s> ls cat <f> ps kill <n> spawn <n> trap\r\n"
 c_read:	.asciz "read"
+c_ls:	.asciz "ls"
+c_cat:	.asciz "cat"
 s_read:	.asciz "PYROXENE READ "
 s_derr:	.asciz "PYROXENE DISK ERR\r\n"
 	.balign 8
@@ -384,6 +386,8 @@ ctab:	.quad c_help, cmd_help	// (word, handler) pairs;
 	.quad c_peek, cmd_peek
 	.quad c_poke, cmd_poke
 	.quad c_read, cmd_read
+	.quad c_ls, cmd_ls
+	.quad c_cat, cmd_cat
 	.quad c_ps, cmd_ps
 	.quad c_kill, cmd_kill
 	.quad c_spawn, cmd_spawn

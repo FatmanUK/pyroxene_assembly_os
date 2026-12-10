@@ -196,6 +196,17 @@ this way. Append to it whenever a new decision is made.
   retrofitting coherence bugs on hardware is the worst
   debugging there is. Noted in HARDWARE.md as an audit
   row.
+- **The filesystem keeps no index** (M34): every ls/cat
+  re-walks the headers from sector 0. The archive is a
+  few KiB and the walk is bounded (zero block, read
+  error, or IOERR past capacity), so a cache or an index
+  would be pure bookkeeping; the first file whose on-disk
+  layout outgrows this gets to pay for it.
+- **The boot proof IS file content**: fs_check cats
+  boot.txt and the file holds the literal
+  "PYROXENE FS OK" line — the assertion proves header
+  walk, name match, size parse and data read in one
+  string, and a stale disk image cannot fake it.
 - **The disk image is a reproducible ustar archive**
   (fixed owner/mtime tar of `fs/`): the FS milestone's
   format was chosen by the user for its trivial,
