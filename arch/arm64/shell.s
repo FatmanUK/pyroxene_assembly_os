@@ -334,7 +334,17 @@ cmd_spawn:	// spawn <sel>: uloop in the first FREE
 	ldr x9, =ucode		// the uloop blob, on the
 	ldr x20, [x9]		// shared code page
 	mov x23, x20
-	bl mktask
+	bl spawn_go
+8:
+	ldp x23, x24, [sp], #16
+	ldp x21, x22, [sp], #16
+	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+spawn_go:	// x19 slot, x20 entry, x21 seed, x23 code
+	stp x29, x30, [sp, #-16]!	// page: build it,
+	bl mktask		// READY it, print SPAWNED <n>
 	msr daifset, #2
 	bl slot_lock
 	ldr x9, =state
@@ -349,7 +359,57 @@ cmd_spawn:	// spawn <sel>: uloop in the first FREE
 	bl con_putc
 	ldr x0, =crlf
 	bl con_puts
+	ldp x29, x30, [sp], #16
+	ret
+
+zsweep:		// reap any finished rider in slots 1-3:
+	stp x29, x30, [sp, #-16]!	// a ZOMBIE otherwise
+	stp x19, x20, [sp, #-16]!	// pins its slot
+	mov x19, #1	// forever. BSP main thread — the
+1:			// boot reaper's own freeing path
+	ldr x9, =state	// (the ASID tlbi rides reap_free).
+	ldr w10, [x9, x19, lsl #2]
+	cmp w10, #3
+	b.ne 2f
+	mov w0, w19
+	bl reap_free
+2:
+	add x19, x19, #1
+	cmp x19, #4
+	b.lo 1b
+	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+cmd_run:	// run <file>: a disk program in the first
+	stp x29, x30, [sp, #-16]!	// FREE slot of 1-3,
+	stp x19, x20, [sp, #-16]!	// finished riders
+	stp x21, x22, [sp, #-16]!	// reaped first so
+	stp x23, x24, [sp, #-16]!	// run is repeatable
+	mov x22, x1		// the <file> argument
+	bl zsweep
+	mov x19, #1
+1:
+	ldr x9, =state		// a FREE slot BEFORE the
+	ldr w10, [x9, x19, lsl #2]	// load (load-first
+	cbz w10, 2f		// would leak the page)
+	add x19, x19, #1
+	cmp x19, #4
+	b.lo 1b
+	b 8f			// no free slot
+2:
+	mov x0, x22
+	bl fs_load
+	cbz x0, 8f		// missing / too big / no pmm
+	mov x23, x0		// its own code page...
+	mov x20, x0		// ...entered at its base
+	mov x21, #0
+	bl spawn_go
+	b 7f
 8:
+	ldr x0, =e_what
+	bl con_puts
+7:
 	ldp x23, x24, [sp], #16
 	ldp x21, x22, [sp], #16
 	ldp x19, x20, [sp], #16
@@ -400,9 +460,10 @@ s_kill:	.asciz "PYROXENE KILLED "
 s_spwn:	.asciz "PYROXENE SPAWNED "
 s_sent:	.asciz "PYROXENE SENT\r\n"
 c_send:	.asciz "send"
+c_run:	.asciz "run"
 c_date:	.asciz "date"
 e_what:	.asciz "?\r\n"
-h_txt:	.asciz "help ticks date mem peek <a> poke <a> <v> read <s> ls cat <f> ps kill <n> spawn <n> send <n> <v> trap\r\n"
+h_txt:	.asciz "help ticks date mem peek <a> poke <a> <v> read <s> ls cat <f> ps kill <n> spawn <n> run <f> send <n> <v> trap\r\n"
 c_read:	.asciz "read"
 c_ls:	.asciz "ls"
 c_cat:	.asciz "cat"
@@ -420,6 +481,7 @@ ctab:	.quad c_help, cmd_help	// (word, handler) pairs;
 	.quad c_ps, cmd_ps
 	.quad c_kill, cmd_kill
 	.quad c_spawn, cmd_spawn
+	.quad c_run, cmd_run
 	.quad c_send, cmd_send
 	.quad c_date, cmd_date
 	.quad c_trap, cmd_trap

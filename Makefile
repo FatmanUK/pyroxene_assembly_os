@@ -50,7 +50,8 @@ KBASE_arm64	:= 0x40080000
 .PRECIOUS: $(B)/%.o $(B)/%/boot.elf $(B)/%/kernel.elf \
 	$(B)/%/boot.bin $(B)/%/kernel.bin \
 	$(B)/%/tramp.elf $(B)/%/tramp.bin \
-	$(B)/%/probe.elf $(B)/%/probe.bin
+	$(B)/%/probe.elf $(B)/%/probe.bin \
+	$(B)/%/hello.elf $(B)/%/hello.bin
 
 all: amd64 arm64 uefi-amd64 uefi-arm64
 
@@ -106,12 +107,18 @@ $(B)/%/tramp.bin: $(B)/%/tramp.elf
 # Standalone user programs: flat binaries on the data
 # disk, loaded and run by the kernel (fs_load/exec).
 # UBASE 0: PC-relative, they run at their page's address.
-UPROGS	:= probe.bin
+UPROGS	:= hello.bin probe.bin
 
 $(B)/%/probe.elf: $(B)/%/probe.o arch/uprog.ld
 	$(LLD) -T arch/uprog.ld --defsym UBASE=0 -o $@ $<
 
+$(B)/%/hello.elf: $(B)/%/hello.o arch/uprog.ld
+	$(LLD) -T arch/uprog.ld --defsym UBASE=0 -o $@ $<
+
 $(B)/%/probe.bin: $(B)/%/probe.elf
+	$(OBJCOPY) -O binary $< $@
+
+$(B)/%/hello.bin: $(B)/%/hello.elf
 	$(OBJCOPY) -O binary $< $@
 
 $(B)/amd64/smp.o: $(B)/amd64/tramp.bin

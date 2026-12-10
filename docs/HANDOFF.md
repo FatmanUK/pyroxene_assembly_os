@@ -25,19 +25,18 @@ context.
 
 - Exec track in progress (planned with the user
   2026-12-10; live plan `~/.claude/plans/pyroxene.md`):
-  programs from disk. M38 landed (the commit carrying
-  this update): fs_find/fs_load, per-task code pages
-  (vm_task arg, mktask %r12/x23, task_ucode freed by
-  reap_free iff private), probe.bin per arch on the data
-  disk, exec_check -> EXEC OK every boot. Next: M39 putc
-  syscall + hello.bin + shell `run <file>`; M40 fixed
-  user VA (UBASE 0x4000000000) + multi-page programs —
-  full designs in the plan file.
+  programs from disk. M38 `622b5c3` (fs_find/fs_load,
+  per-task code pages, probe.bin, EXEC OK every boot);
+  M39 landed (the commit carrying this update): syscall
+  7 putc (gate-only, sys_slow split), hello.bin prints
+  its own HELLO OK on every boot, shell `run <file>`
+  (zsweep + spawn_go), prove drives run hello.bin / run
+  nosuch. Next: M40 fixed user VA (UBASE 0x4000000000) +
+  multi-page programs — full design in the plan file.
 - Gate at this commit: smoke 4/4 boots, prove exit 0
-  with 28 PASS lines; amd64 _end 0x52280 (< 0x80000),
-  kernel.bin 11408 (< 16384).
+  with 28 PASS lines.
 - Kernel plumbing track M35 `816e2ad`, M36 `161b480`,
   M37 `bad09b7`; storage track M32 `25a07f6`, M33
   `1ab8ed9`, M34 `b6efc7f`. Everything through `bad09b7`
-  is pushed; this commit is NOT pushed yet.
+  is pushed; M38 onward NOT pushed yet.
 - Working tree at commit: clean.

@@ -8,9 +8,9 @@ real hardware via IP-KVM.
 
 Exec track IN PROGRESS (approved 2026-12-10, live plan
 `~/.claude/plans/pyroxene.md`): programs from disk. M38
-private code pages + the fs_load loader + EXEC OK
-(landed). Next: M39 putc syscall + hello.bin + shell
-`run <file>`; M40 fixed user VA (UBASE 0x4000000000) +
+private code pages + the fs_load loader + EXEC OK and
+M39 putc syscall + hello.bin + shell `run <file>`
+(landed). Next: M40 fixed user VA (UBASE 0x4000000000) +
 multi-page programs. Pool unchanged: storage follow-ons,
 IOAPIC; amd64 PCID and board bring-up wait on hardware;
 grow `make prove` with every feature.
@@ -19,6 +19,25 @@ grow `make prove` with every feature.
 
 Scaffold landed and smoke-tested (2026-12-07):
 
+- Milestone 39 (2026-12-10): programs from disk speak.
+  Syscall 7 = putc (char %rdi/x0 -> 0), gate/svc only
+  like 3-6: gate entry runs IRQs-off, the one condition
+  con_lock allows; the amd64 fast path also runs on the
+  user stack. amd64 sys_entry split at the 40-line rule
+  (sys_slow dispatches 4-7; handlers ret into the frame
+  pops). hello.bin (per-arch, PC-relative, 55/56 B)
+  prints "PYROXENE HELLO OK" via putc and exits —
+  exec_check runs probe.bin then hello.bin through one
+  prun helper (load/spawn/swait/reap -> verdict), so
+  HELLO OK is a smoke line on all four boots and EXEC OK
+  now covers both reaps. Shell `run <file>`: zsweep
+  reaps finished ZOMBIE riders (run is repeatable), the
+  FREE slot is found before fs_load (no leak on a full
+  table), spawn_go is the shared mktask/READY/SPAWNED
+  tail for spawn and run; missing files answer ?. prove
+  drives run hello.bin (HELLO OK >= 2 per log) and run
+  nosuch; the static check wants hello.bin in both
+  archives.
 - Milestone 38 (2026-12-10): programs from disk, part 1.
   fs_find (the name walk factored out of cmd_cat) +
   fs_load (fs.s): one file into one fresh pmm page —
@@ -437,9 +456,25 @@ Scaffold landed and smoke-tested (2026-12-07):
   `arch/<arch>/fs.s` with `ucache`
   (`arch/arm64/user.s`); the per-task code-page plumbing
   is `vm_task`(+arg)/`mktask`/`reap_free`
-  (`task_ucode`), proven by `exec_check` (`sched.s`).
+  (`task_ucode`), proven by `exec_check`/`prun`
+  (`sched.s`).
+- Console syscall under the IRQs-off lock rule:
+  `sys_putc` (+ the `sys_slow` gate-tail split) in
+  `arch/<arch>/user.s`; shell program launch with
+  ZOMBIE sweep: `cmd_run`/`zsweep`/`spawn_go` in
+  `arch/<arch>/shell.s`.
 
 ## 5. Tested & Passing Status Confirmation
+
+`./scripts/smoke.sh` and `./scripts/prove.sh` on
+2026-12-10 (milestone 39): all four boots additionally
+assert "PYROXENE HELLO OK" — a disk program printing its
+own line through the putc syscall; prove exits 0 with 28
+PASS lines — props drives `run hello.bin` (HELLO OK >= 2
+per log: boot + shell) and `run nosuch` (?), the static
+check wants hello.bin in both archives, ls lists it.
+amd64 _end 0x52280, kernel.bin 11648 of 16384. Prior
+record:
 
 `./scripts/smoke.sh` and `./scripts/prove.sh` on
 2026-12-10 (milestone 38): all four boots additionally

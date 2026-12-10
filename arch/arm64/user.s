@@ -10,8 +10,8 @@
 // 1=getticks -> x0, 2=mark(n), 3=exit (the task dies via
 // udie), 4=sleep(n) (lazy: the task parks at its next
 // tick), 5=send(dst, val x1) -> 0/1, 6=recv -> msg or 0
-// (lazy park, woken only by send); syscalls clobber
-// x9-x15.
+// (lazy park, woken only by send), 7=putc(ch) -> 0;
+// syscalls clobber x9-x15.
 // mark increments cnt_a/cnt_b and prints the USER line
 // once both are nonzero.
 
@@ -150,6 +150,10 @@ sys_call:			// on the task's kernel stack
 	b.ne 6f
 	b sys_recv
 6:
+	cmp x8, #7
+	b.ne 7f
+	b sys_putc
+7:
 	eret
 
 sys_sleep:	// x0 ticks: LAZY — store the wake tick
@@ -209,6 +213,19 @@ ksend:		// x0 slot, x1 value -> w0 0/1; BSP main
 sys_send:	// x0 dst, x1 value -> w0 (IRQs masked)
 	stp x29, x30, [sp, #-16]!
 	bl send_do
+	ldp x29, x30, [sp], #16
+	eret
+
+sys_putc:	// putc(w0) -> 0: one char under the
+	stp x29, x30, [sp, #-16]!	// console lock —
+	stp x19, x20, [sp, #-16]!	// legal because svc
+	mov w19, w0		// entry masks IRQs (the
+	bl con_lock		// con_lock rule); the char
+	mov w0, w19		// waits in a preserved reg
+	bl con_putc		// (con_* clobber x9-x15)
+	bl con_unlock
+	mov x0, #0
+	ldp x19, x20, [sp], #16
 	ldp x29, x30, [sp], #16
 	eret
 

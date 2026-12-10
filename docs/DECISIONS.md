@@ -300,6 +300,26 @@ this way. Append to it whenever a new decision is made.
   the check snapshots the counter and requires growth.
   A task that faulted instantly would also die — the
   mark is what distinguishes "ran" from "was contained".
+- **putc is gate-only like every state-changer** (M39):
+  the gate/svc entry runs IRQs-off, which is the ONE
+  condition under which con_lock may be taken; the amd64
+  fast path additionally runs on the user's own stack,
+  where no kernel console code should ever execute. One
+  rule ("anything beyond getticks/mark uses the gate")
+  stays one rule.
+- **EXEC OK and HELLO OK are both kept** (M39): the
+  accounting verdict and the output path prove different
+  things — a silent probe.bin reap proves reclamation,
+  hello.bin printing its own line proves a loaded
+  program can speak. exec_check runs both through one
+  prun helper; EXEC OK prints only if both reaps
+  balance.
+- **Shell `run` reaps finished riders first and finds
+  the slot before loading** (M39): a voluntarily exited
+  program is a ZOMBIE pinning its slot until someone
+  reaps it — zsweep makes run repeatable; and loading
+  before knowing a slot exists would leak the code page
+  on the full-table path.
 - **One DATE line format on both arches** ("PYROXENE
   DATE YYYY-MM-DD HH:MM:SS", digits written over a
   preset template): rtc_check prints it at boot (smoke

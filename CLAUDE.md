@@ -466,7 +466,27 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   blob page survives, a private page would otherwise
   leak and break the accounting verdict. exec_check
   (after ipc_check, slot 3) proves the loaded code RAN
-  by the cnt_c mark, then reaps -> EXEC OK.
+  by the cnt_c mark, then reaps -> EXEC OK (M39: via the
+  prun helper, which it runs twice — probe.bin for the
+  verdict, hello.bin for the output path).
+- putc (M39, syscall 7, gate/svc only like 3-6): one
+  char under con_lock — legal ONLY because gate/svc
+  entry runs IRQs-off (the con_lock rule); the amd64
+  fast path also runs on the USER stack, so nothing
+  console-shaped may ever ride it. amd64 sys_entry hit
+  the 40-line limit: the 4-7 chain lives in sys_slow
+  (handlers ret into the frame pops; udie stays in
+  sys_entry). The char waits in a PRESERVED reg across
+  con_lock (con_* clobber %rbx / x9-x15 — trap (6)
+  strikes wherever characters meet con_*). hello.bin
+  prints its own "PYROXENE HELLO OK" line via putc:
+  smoke asserts it on every boot (exec_check), prove
+  also drives shell `run hello.bin` (>= 2 in the log)
+  and `run nosuch` -> ?. Shell run: zsweep reaps
+  finished riders first (a ZOMBIE pins its slot), the
+  FREE slot is found BEFORE fs_load (load-first would
+  leak the page), spawn_go = the shared mktask/READY/
+  SPAWNED tail for spawn and run.
 - Wall clock (M37, rtc.s per arch): amd64 CMOS 0x70/0x71
   — index bit 7 is the NMI gate (keep clear), wait out
   UIP (status A bit7), read twice until stable, BCD

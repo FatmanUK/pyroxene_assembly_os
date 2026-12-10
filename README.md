@@ -81,12 +81,15 @@ the smoke test on every run:
   the amd64 `syscall`/`sysret` fast path (both exercised
   every boot).
 - **Programs from disk**: the OS runs code it did not boot
-  with — `probe.bin`, a standalone flat binary built per
-  arch and tarred onto the data disk, is loaded into its
-  own task-owned page, run at ring 3 / EL0 in its own
-  address space, and reaped clean (`EXEC OK` on every
-  boot proves the loaded code actually ran, by a counter
-  only it marks, and that its pages all came back).
+  with — standalone flat binaries built per arch and
+  tarred onto the data disk are loaded into task-owned
+  pages, run at ring 3 / EL0 in their own address
+  spaces, and reaped clean. `probe.bin` proves the
+  loader (`EXEC OK`: a counter only it marks grew and
+  every page came back); `hello.bin` prints its own
+  `HELLO OK` line through the putc syscall on every
+  boot, and the shell's `run <file>` starts any program
+  on the disk (missing names answer `?`).
 - **SMP**: the discovered CPUs — MADT (amd64, INIT/SIPI
   trampoline) or DTB `/cpus` (arm64, PSCI CPU_ON) — are
   woken, up to 3 secondaries; `CPUS <n>` is asserted at
@@ -111,7 +114,7 @@ the smoke test on every run:
   `cat` of a missing name answers `?`).
 - **Shell**: serial monitor on the IRQ-fed RX ring
   (`help ticks date mem peek poke read ls cat ps kill
-  spawn send trap`) with task control — `kill`
+  spawn run send trap`) with task control — `kill`
   reaps a running task through the same freeing path as
   the boot-time reaper, `spawn` builds a new one into the
   freed slot (`KILLED`/`SPAWNED`, proven by the harness).
@@ -172,8 +175,9 @@ assumption by file) for when the IP-KVM rig arrives.
   `%rdi`/`x0` (second argument in `%rsi`/`x1`);
   1 = getticks, 2 = mark(n), 3 = exit,
   4 = sleep(n ticks), 5 = send(dst, val),
-  6 = recv (3-6 gate/svc only — state-changing
-  syscalls never use the amd64 fast path).
+  6 = recv, 7 = putc(ch) (3-7 gate/svc only —
+  state-changing and console syscalls never use the
+  amd64 fast path).
 - Every milestone lands as one GPG-signed commit whose
   message records what was *found*, with the smoke test
   green across all four boots.

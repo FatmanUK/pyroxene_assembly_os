@@ -25,7 +25,7 @@ BASE=("PYROXENE MEM" "PYROXENE VM OK" "REUSE OK" \
 	"PYROXENE REAP OK" "PYROXENE RESPAWN OK" \
 	"PYROXENE EXIT OK" "PYROXENE SLEEP OK" \
 	"PYROXENE IPC OK" "PYROXENE RX OK" \
-	"PYROXENE EXEC OK" \
+	"PYROXENE EXEC OK" "PYROXENE HELLO OK" \
 	"PYROXENE DISK OK" "PYROXENE FS OK" \
 	"PYROXENE DATE 2" \
 	"pyx>" "PYROXENE TRAP")
@@ -62,6 +62,8 @@ static_checks() {
 			bad "$f: hello.txt missing"
 		grep -qx 'probe.bin' "$out/tar" || \
 			bad "$f: probe.bin missing"
+		grep -qx 'hello.bin' "$out/tar" || \
+			bad "$f: hello.bin missing"
 		[ $(( $(st $f) % 512 )) = 0 ] || \
 			bad "$f: not sector-sized"
 	done
@@ -246,6 +248,10 @@ feed_props() {
 	sleep 0.3
 	printf 'cat nosuch\r'
 	sleep 0.3
+	printf 'run hello.bin\r'
+	sleep 0.5
+	printf 'run nosuch\r'
+	sleep 0.3
 	printf 'send 1 5\r'
 	sleep 0.3
 	printf 'send 1 6\r'
@@ -316,11 +322,16 @@ props() {
 		[ "$(grep -ac 'PYROXENE SENT' \
 			"$out/$d.log")" = 1 ] || \
 			bad "$d: busy/bad send not refused"
+		[ "$(grep -ac 'PYROXENE HELLO OK' \
+			"$out/$d.log")" -ge 2 ] || \
+			bad "$d: shell run printed no HELLO"
 		chk $d "PYROXENE READ 7478742e746f6f62" \
 			"PYROXENE DISK ERR" \
 			"boot.txt 000000000000000f" \
 			"hello.txt 000000000000001e" \
 			"probe.bin 00000000000000" \
+			"hello.bin 00000000000000" \
+			"PYROXENE SPAWNED" \
 			"Hello from the Pyroxene disk." \
 			"PYROXENE SENT" \
 			"$(printf 'z%.0s' $(seq 40))" \

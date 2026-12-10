@@ -424,16 +424,12 @@ ipc_check:	// a receiver parks in recv; ksend wakes
 	ldp x29, x30, [sp], #16
 	ret
 
-exec_check:	// load probe.bin from the disk into its
-	stp x29, x30, [sp, #-16]!	// own page and run it
-	stp x24, x25, [sp, #-16]!	// in slot 3 (FREE
-	ldr x9, =cnt_c			// here): the loader
-	ldr x24, [x9]			// and the private code
-	ldr x0, =f_prb			// page, proven by a
-	bl fs_load	// mark only it makes and by the reap
-	cbz x0, 9f	// accounting. No disk/file: silent.
-	mov x23, x0		// its own code page...
-	mov x20, x0		// ...entered at its base
+prun:		// x0 name: load it, run it in slot 3
+	stp x29, x30, [sp, #-16]!	// (FREE here), wait
+	bl fs_load	// for its exit, reap (the ASID tlbi
+	cbz x0, 8f	// rides reap_free) -> w0 the
+	mov x23, x0	// accounting verdict / 0.
+	mov x20, x0		// entered at its page base
 	mov x19, #3
 	mov x21, #0	// seed unused: args are baked in
 	bl mktask
@@ -447,13 +443,30 @@ exec_check:	// load probe.bin from the disk into its
 	msr daifclr, #2
 	mov w0, #3		// it exits on its own: ZOMBIE
 	bl swait
-	cbz w0, 9f
-	ldr x9, =cnt_c		// the loaded code RAN
-	ldr x10, [x9]
-	cmp x10, x24
-	b.eq 9f
+	cbz w0, 8f
 	mov w0, #3
 	bl reap_free		// frees the private page too
+	b 9f
+8:
+	mov w0, #0
+9:
+	ldp x29, x30, [sp], #16
+	ret
+
+exec_check:	// run the first strangers. probe.bin
+	stp x29, x30, [sp, #-16]!	// proves the loader
+	stp x24, x25, [sp, #-16]!	// and the private
+	ldr x9, =cnt_c		// code page: a mark only it
+	ldr x24, [x9]		// makes + the reap verdict.
+	ldr x0, =f_prb		// hello.bin proves the putc
+	bl prun			// syscall by printing its own
+	cbz w0, 9f		// line. Any failure: silent,
+	ldr x9, =cnt_c		// smoke fails honestly.
+	ldr x10, [x9]
+	cmp x10, x24		// the loaded code RAN
+	b.eq 9f
+	ldr x0, =f_hlo
+	bl prun
 	cbz w0, 9f
 	ldr x0, =s_exec
 	bl lprint
@@ -564,6 +577,7 @@ s_slp:	.asciz "PYROXENE SLEEP OK\r\n"
 s_ipc:	.asciz "PYROXENE IPC OK\r\n"
 s_exec:	.asciz "PYROXENE EXEC OK\r\n"
 f_prb:	.asciz "probe.bin"
+f_hlo:	.asciz "hello.bin"
 
 	.section .data
 	.global sched_on, cur, task_sp, task_root, cnt_a, cnt_b

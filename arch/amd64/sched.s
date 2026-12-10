@@ -392,13 +392,10 @@ ipc_check:	// a receiver parks in recv; ksend wakes
 9:
 	ret
 
-exec_check:	// load probe.bin from the disk into its
-	pushq %r14	// own page and run it in slot 3 (FREE
-	movl cnt_c(%rip), %r14d	// here): the loader and the
-	leaq f_prb(%rip), %rsi	// private code page, proven
-	call fs_load		// by a mark only it makes and
-	testq %rax, %rax	// by the reap accounting.
-	jz 9f		// no disk/file: silent, smoke fails
+prun:		// %rsi name: load it, run it in slot 3
+	call fs_load	// (FREE here), wait for its exit,
+	testq %rax, %rax	// flush and reap -> %eax the
+	jz 8f			// accounting verdict / 0.
 	movq %rax, %r12		// its own code page...
 	movq %rax, %rbp		// ...entered at its base
 	movl $3, %ebx
@@ -412,14 +409,27 @@ exec_check:	// load probe.bin from the disk into its
 	movl $3, %edi		// it exits on its own: ZOMBIE
 	call swait
 	testl %eax, %eax
-	jz 9f
-	cmpl %r14d, cnt_c(%rip)	// the loaded code RAN
-	je 9f
+	jz 8f
 	call tlb_shoot
 	testl %eax, %eax
-	jz 9f
+	jz 8f
 	movl $3, %edi
-	call reap_free		// frees the private page too
+	jmp reap_free		// tail: frees the private page
+8:				// too; its verdict is ours
+	xorl %eax, %eax
+	ret
+
+exec_check:	// run the first strangers. probe.bin
+	pushq %r14	// proves the loader and the private
+	movl cnt_c(%rip), %r14d	// code page: a mark only it
+	leaq f_prb(%rip), %rsi	// makes + the reap verdict.
+	call prun	// hello.bin proves the putc syscall
+	testl %eax, %eax	// by printing its own line.
+	jz 9f		// any failure: no line, smoke fails
+	cmpl %r14d, cnt_c(%rip)	// the loaded code RAN
+	je 9f
+	leaq f_hlo(%rip), %rsi
+	call prun
 	testl %eax, %eax
 	jz 9f
 	leaq s_exec(%rip), %rsi
@@ -510,6 +520,7 @@ s_slp:	.asciz "PYROXENE SLEEP OK\r\n"
 s_ipc:	.asciz "PYROXENE IPC OK\r\n"
 s_exec:	.asciz "PYROXENE EXEC OK\r\n"
 f_prb:	.asciz "probe.bin"
+f_hlo:	.asciz "hello.bin"
 
 	.section .data
 	.global sched_on, cur, task_sp, kstack, task_root

@@ -3,7 +3,8 @@
 // for ring3->ring0 entry) and two syscall paths with one
 // ABI (nr %rax, arg %rdi; 1=getticks -> %rax, 2=mark(n),
 // 3=exit, 4=sleep(n), 5=send(dst, val %rsi) -> 0/1,
-// 6=recv -> msg or 0 — 3-6 gate only: dying on the fast
+// 6=recv -> msg or 0, 7=putc(ch) -> 0 — 3-7 gate only:
+// dying on the fast
 // path would leave this CPU's GS swapped, and the rest
 // keep the one dispatch rule "state-changing syscalls use
 // the gate"; the fast path's dispatch falls through):
@@ -172,19 +173,7 @@ sys_entry:			// runs on the task's kernel
 	jne 5f
 	jmp udie		// exit: never returns
 5:
-	cmpq $4, %rax
-	jne 6f
-	call sys_sleep
-	jmp 3f
-6:
-	cmpq $5, %rax		// send: IRQs are off (gate)
-	jne 7f
-	call send_do
-	jmp 3f
-7:
-	cmpq $6, %rax
-	jne 3f
-	call sys_recv
+	call sys_slow		// 4-7: the gate-only tail
 3:
 	popq %r11
 	popq %r10
@@ -196,6 +185,33 @@ sys_entry:			// runs on the task's kernel
 	popq %rcx
 	popq %rbx
 	iretq
+
+sys_slow:	// the gate-only dispatch tail: 4 sleep,
+	cmpq $4, %rax	// 5 send, 6 recv, 7 putc. IRQs are
+	jne 6f		// off here (interrupt gate); each
+	jmp sys_sleep	// handler returns for the frame pops.
+6:
+	cmpq $5, %rax
+	jne 7f
+	jmp send_do
+7:
+	cmpq $6, %rax
+	jne 8f
+	jmp sys_recv
+8:
+	cmpq $7, %rax
+	jne 9f
+	jmp sys_putc
+9:
+	ret			// unknown: nr rides back
+
+sys_putc:	// putc(%dil) -> 0: one char under the
+	call con_lock	// console lock — legal because the
+	movb %dil, %bl	// gate runs IRQs-off (the con_lock
+	call con_putc	// rule); the gate frame restores
+	call con_unlock	// the con_* clobbers.
+	xorl %eax, %eax
+	ret
 
 user_load:			// task loops -> one pmm page
 	pushq %rdi

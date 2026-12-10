@@ -282,8 +282,17 @@ cmd_spawn:		// spawn <sel>: uloop in the first
 2:
 	movq ucode(%rip), %rbp	// the uloop blob, on the
 	movq %rbp, %r12		// shared code page
-	call mktask
-	cli
+	call spawn_go
+8:
+	popq %r13
+	popq %r12
+	popq %rbx
+	popq %rbp
+	ret
+
+spawn_go:	// %ebx slot, %rbp entry, %r13 seed, %r12
+	call mktask	// code page: build it, READY it,
+	cli		// print SPAWNED <slot>
 	call slot_lock
 	leaq state(%rip), %rax
 	movl $1, (%rax,%rbx,4)	// READY
@@ -295,8 +304,55 @@ cmd_spawn:		// spawn <sel>: uloop in the first
 	leal '0'(%rbp), %ebx
 	call con_putc
 	leaq crlf(%rip), %rsi
-	call con_puts
+	jmp con_puts		// tail
+
+zsweep:		// reap any finished rider in slots 1-3:
+	pushq %rbx	// a ZOMBIE otherwise pins its slot
+	movl $1, %ebx	// forever. BSP main thread — the
+1:			// boot reaper's own freeing path.
+	leaq state(%rip), %rax
+	cmpl $3, (%rax,%rbx,4)
+	jne 2f
+	call tlb_shoot
+	movl %ebx, %edi
+	call reap_free
+2:
+	incl %ebx
+	cmpl $4, %ebx
+	jb 1b
+	popq %rbx
+	ret
+
+cmd_run:	// run <file>: a disk program in the first
+	pushq %rbp	// FREE slot of 1-3, finished riders
+	pushq %rbx	// reaped first so run is repeatable
+	pushq %r12
+	pushq %r13
+	movq %rsi, %rbp		// the <file> argument
+	call zsweep
+	movl $1, %ebx
+1:
+	leaq state(%rip), %rax	// a FREE slot BEFORE the
+	cmpl $0, (%rax,%rbx,4)	// load (load-first would
+	je 2f			// leak the page)
+	incl %ebx
+	cmpl $4, %ebx
+	jb 1b
+	jmp 8f			// no free slot
+2:
+	movq %rbp, %rsi
+	call fs_load
+	testq %rax, %rax
+	jz 8f			// missing / too big / no pmm
+	movq %rax, %r12		// its own code page...
+	movq %rax, %rbp		// ...entered at its base
+	xorl %r13d, %r13d
+	call spawn_go
+	jmp 7f
 8:
+	leaq e_what(%rip), %rsi
+	call con_puts
+7:
 	popq %r13
 	popq %r12
 	popq %rbx
@@ -340,8 +396,9 @@ s_spwn:	.asciz "PYROXENE SPAWNED "
 s_sent:	.asciz "PYROXENE SENT\r\n"
 c_send:	.asciz "send"
 c_date:	.asciz "date"
+c_run:	.asciz "run"
 e_what:	.asciz "?\r\n"
-h_txt:	.asciz "help ticks date mem peek <a> poke <a> <v> read <s> ls cat <f> ps kill <n> spawn <n> send <n> <v> trap\r\n"
+h_txt:	.asciz "help ticks date mem peek <a> poke <a> <v> read <s> ls cat <f> ps kill <n> spawn <n> run <f> send <n> <v> trap\r\n"
 c_read:	.asciz "read"
 c_ls:	.asciz "ls"
 c_cat:	.asciz "cat"
@@ -359,6 +416,7 @@ ctab:	.quad c_help, cmd_help	// (word, handler) pairs;
 	.quad c_ps, cmd_ps
 	.quad c_kill, cmd_kill
 	.quad c_spawn, cmd_spawn
+	.quad c_run, cmd_run
 	.quad c_send, cmd_send
 	.quad c_date, cmd_date
 	.quad c_trap, cmd_trap
