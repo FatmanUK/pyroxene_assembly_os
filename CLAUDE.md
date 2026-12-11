@@ -345,12 +345,28 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   * blk_mul; the UC mapping orders it after the WB ring
   writes (the old OUT-serialises argument is gone). The
   proof line is "PYROXENE BLK m=" — the marker asserts
-  WHICH transport ran (GIC r=/c= precedent). arm64 (M32)
-  probes every "virtio,mmio" DTB node (most are empty:
-  DeviceID 0) for DeviceID 2 inside fdt_early — MMIO
-  reads are safe there (MMU off; GiB 0 is device once it
-  is on). virtio_blk/blk_cmn of 0 = no disk, blk_init
-  silently skips (ELF debug boots). The fs.img data disk
+  WHICH transport ran (GIC r=/c= precedent). arm64 (M32,
+  mmio v2 M46) probes every "virtio,mmio" DTB node (most
+  are empty: DeviceID 0) for Version 2 + DeviceID 2
+  inside fdt_early — MMIO reads are safe there (MMU off;
+  GiB 0 is device once it is on). THE TRAPS: (1) QEMU
+  virt's mmio is Version 1 by DEFAULT — every attach
+  string carries `-global virtio-mmio.force-legacy=
+  false`, in FOUR copies (Makefile VBLK_arm64, smoke
+  VBLK_A64, prove V_A64, prove PQ_ARM — grep
+  virtio-blk-device before touching any); a v1 device
+  (flagless hand boot) is rejected by the probe and the
+  boot degrades to diskless — prove's arm64-v1 negative
+  counts exactly that. (2) v2 queue setup: features/
+  status dance identical to amd64 (Sel before every
+  feature access, FEATURES_OK readback, DRIVER_OK =
+  0x0f); GuestPageSize/QueueAlign/QueuePFN are GONE —
+  desc/driver/device as explicit lo/hi pairs (0x80/0x90/
+  0xa0), QueueNum and the addresses BEFORE QueueReady
+  (0x44) = 1. (3) v2 registers are LE by spec where v1
+  was guest-endian — a no-op for us, comment only.
+  virtio_blk/blk_cmn of 0 = no disk, blk_init silently
+  skips (ELF debug boots). The fs.img data disk
   (reproducible ustar, Makefile) is attached to EVERY
   QEMU invocation (run targets, smoke, prove); it
   carries no 0x55AA so SeaBIOS/OVMF fall through to the

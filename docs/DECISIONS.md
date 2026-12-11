@@ -452,6 +452,22 @@ this way. Append to it whenever a new decision is made.
   and prove adds modern-only (disable-legacy=on) boots
   under both firmwares, so the 1042 match and the BAR
   rewrite are each proven, not assumed.
+- **arm64 goes mmio v2-only, the flag rides the attach
+  string** (M46): QEMU virt's mmio is Version 1 by
+  default, so `-global virtio-mmio.force-legacy=false`
+  lives INSIDE all four virtio-blk-device attach
+  strings (never a separate flag someone's new boot
+  forgets). A dual v1/v2 driver would keep dead legacy
+  code for a transport no real hardware uses; instead
+  the probe rejects v1 and the boot degrades to the
+  existing diskless path — and prove's arm64-v1
+  negative boots a flagless device to assert exactly
+  that rejection (zero BLK lines, shell still up). The
+  graceful skip IS the negative proof.
+- **One capacity helper after the swap** (M46): smoke's
+  blk()/prove's blkline() died with the legacy line;
+  blkm()/blkmline() are the only format, so a stale
+  helper cannot silently assert the wrong transport.
 - **One DATE line format on both arches** ("PYROXENE
   DATE YYYY-MM-DD HH:MM:SS", digits written over a
   preset template): rtc_check prints it at boot (smoke

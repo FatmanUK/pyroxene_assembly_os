@@ -105,9 +105,11 @@ the smoke test on every run:
   speaks the virtio 1.0 capability transport and pins
   the register BAR itself, since UEFI firmware parks it
   above the identity map), a probe of the DTB's
-  `virtio,mmio` transports on arm64 — and its capacity
-  is printed and asserted with a transport marker
-  (`BLK m=<sectors>` on amd64). Sectors are read and
+  `virtio,mmio` transports on arm64 (version 2, the
+  virtio 1.0 register set; legacy v1 devices are
+  rejected and the boot degrades to diskless) — and its
+  capacity is printed and asserted with a transport
+  marker (`BLK m=<sectors>`). Sectors are read and
   written through a polled split virtqueue
   (`DISK OK` proves sector 0 parses as the disk's ustar
   header; `WBLK OK` proves a write roundtrips through

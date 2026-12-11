@@ -154,7 +154,8 @@ chk() {			# chk NAME WANT... against its log
 V_AMD="-drive format=raw,file=build/amd64/fs.img,if=none,id=fs0,snapshot=on \
 	-device virtio-blk-pci,drive=fs0"
 V_A64="-drive format=raw,file=build/arm64/fs.img,if=none,id=fs0,snapshot=on \
-	-device virtio-blk-device,drive=fs0"
+	-device virtio-blk-device,drive=fs0 \
+	-global virtio-mmio.force-legacy=false"
 
 Q_A64="qemu-system-x86_64 -display none -serial stdio \
 	-no-reboot -drive format=raw,file=build/amd64/os.img \
@@ -183,10 +184,7 @@ MP2=("PYROXENE CPUS 2" "PYROXENE SMP x2 OK" \
 MP1=("PYROXENE CPUS 1" "PYROXENE SMP x1 OK" \
 	"PYROXENE MP x1 OK")
 # the virtio disk's exact capacity, computed per image;
-# the m= marker proves the MODERN transport ran (M45 —
-# amd64 now; arm64 keeps the legacy line until M46)
-blkline() { printf 'PYROXENE BLK %016x' \
-	$(( $(stat -c %s "$1") / 512 )); }
+# the m= marker proves the MODERN transport ran (M45/46)
 blkmline() { printf 'PYROXENE BLK m=%016x' \
 	$(( $(stat -c %s "$1") / 512 )); }
 # amd64 asserts the reaper's shootdown full ack alongside
@@ -198,12 +196,12 @@ AMD=("PYROXENE TLB PGE OK" "PYROXENE SHOOT OK" \
 A64=("PYROXENE TLB ASID OK" \
 	"PYROXENE DTB UART base=0000000009000000 clk=00000000016e3600" \
 	"PYROXENE DTB GIC d=0000000008000000 c=0000000008010000" \
-	"$(blkline build/arm64/fs.img)")
+	"$(blkmline build/arm64/fs.img)")
 # gic-version=3: the r= line proves the sysreg path ran
 A643=("PYROXENE TLB ASID OK" \
 	"PYROXENE DTB UART base=0000000009000000 clk=00000000016e3600" \
 	"PYROXENE DTB GIC d=0000000008000000 r=00000000080a0000" \
-	"$(blkline build/arm64/fs.img)")
+	"$(blkmline build/arm64/fs.img)")
 
 matrix() {
 	local m
@@ -510,7 +508,8 @@ persist() {
 		-display none -serial stdio \
 		-kernel build/arm64/kernel.bin \
 		-drive format=raw,file=$out/persist-arm64.img,if=none,id=fs0 \
-		-device virtio-blk-device,drive=fs0"
+		-device virtio-blk-device,drive=fs0 \
+		-global virtio-mmio.force-legacy=false"
 	run persist1-amd64 feed_keep $PQ_AMD -smp 4
 	run persist1-arm64 feed_keep $PQ_ARM -smp 4
 	for d in amd64 arm64; do
@@ -562,6 +561,18 @@ negative() {
 	# the deliberate trap values, exact, from the matrix
 	chk amd64-512M "TRAP v=0000000000000003"
 	chk arm64-512M "esr=00000000f2000000"
+	# a legacy (Version 1) mmio device — no force-legacy
+	# global — must be REJECTED by the probe: no BLK
+	# line, but a clean diskless boot to the shell
+	V_A64V1="-drive format=raw,file=build/arm64/fs.img,if=none,id=fs0,snapshot=on \
+		-device virtio-blk-device,drive=fs0"
+	run arm64-v1 feed_trap qemu-system-aarch64 -M virt \
+		-cpu cortex-a57 -display none -serial stdio \
+		-kernel build/arm64/kernel.bin $V_A64V1 -smp 4
+	[ "$(grep -ac 'PYROXENE BLK' "$out/arm64-v1.log")" \
+		= 0 ] || bad "arm64-v1: a v1 device must be skipped"
+	chk arm64-v1 "PYROXENE ARM64 BOOT OK" "pyx>" \
+		"PYROXENE TRAP"
 }
 
 static_checks

@@ -6,19 +6,40 @@ Goal: a bare-metal assembly OS booting on amd64 and arm64
 (32-bit x86 dropped in M22), developed against QEMU, later
 real hardware via IP-KVM.
 
-Modern-virtio track IN PROGRESS (approved 2026-12-11,
-live plan `~/.claude/plans/pyroxene.md`): M44 harness
-budget guards, M45 amd64 modern virtio-PCI (capability
-transport, fixed BAR4 rewrite, "BLK m=" marker,
-modern-only prove boots) — landed. Next: M46 arm64
-virtio-mmio v2 (force-legacy=false in every attach
-string; v1 devices degrade to the diskless boot, counted
-as a negative; helper unification in smoke/prove).
+Modern-virtio track COMPLETE (approved and landed
+2026-12-11): M44 harness budget guards, M45 amd64 modern
+virtio-PCI (capability transport, fixed BAR4 rewrite),
+M46 arm64 virtio-mmio v2 (force-legacy=false in every
+attach string, v1 rejection as a counted negative). Both
+arches now speak only virtio 1.0. Next milestones to be
+decided in Plan Mode from the pool in
+`~/.claude/plans/pyroxene.md`: real-hardware disk driver
+(AHCI/NVMe/SD), IOAPIC; amd64 PCID and board bring-up
+wait on hardware; grow `make prove` with every feature.
 
 ## 2. State of Play
 
 Scaffold landed and smoke-tested (2026-12-07):
 
+- Milestone 46 (2026-12-11): arm64 speaks modern virtio.
+  fdt.s's vio_node accepts mmio Version 2 ONLY (QEMU
+  virt needs -global virtio-mmio.force-legacy=false,
+  carried INSIDE all four virtio-blk-device attach
+  strings: Makefile VBLK_arm64, smoke VBLK_A64, prove
+  V_A64, prove PQ_ARM); a v1 device is rejected and the
+  boot degrades to the diskless path — prove's arm64-v1
+  negative boots a flagless device and asserts zero BLK
+  lines with the shell still up. blk.s: blk_feat
+  (VERSION_1 required+acked, FEATURES_OK readback —
+  same dance as amd64), GuestPageSize/QueueAlign/
+  QueuePFN deleted, blk_qa programs desc/driver/device
+  as explicit lo/hi pairs plus vq_clen/vq_idx, QueueNum
+  and addresses BEFORE QueueReady=1, DRIVER_OK 0x0f.
+  v2 registers are LE by spec (v1 was guest-endian) —
+  zero code impact on an LE kernel. The capacity line
+  is "PYROXENE BLK m=" on both arches; the legacy
+  helpers died (one format, no stale assertions). PASS
+  34 -> 35.
 - Milestone 45 (2026-12-11): amd64 speaks modern virtio.
   pci.s scans for 1af4:1001 OR 1af4:1042, REWRITES BAR4
   to the fixed 0xfe000000 with memory decode disabled
@@ -585,6 +606,10 @@ Scaffold landed and smoke-tested (2026-12-07):
   (VERSION_1 + FEATURES_OK readback, le32-half address
   programming): `blk_feat`/`blk_q`/`blk_qa`/`blk_qn` in
   `arch/amd64/blk.s`.
+- virtio-mmio v2 queue bring-up (feature dance, lo/hi
+  address pairs, QueueReady ordering): `blk_feat`/
+  `blk_q`/`blk_qa` in `arch/arm64/blk.s`; the version-2
+  probe gate: `vio_node` in `arch/arm64/fdt.s`.
 - ustar header writer (field map, octal fields, the
   "%06o\0 " checksum over a spaces-filled field) and the
   end-aware append walk: `fs_mkhdr`/`fs_sum`/`fs_oct`/
@@ -592,6 +617,19 @@ Scaffold landed and smoke-tested (2026-12-07):
   verifies what it writes.
 
 ## 5. Tested & Passing Status Confirmation
+
+`./scripts/smoke.sh` and `./scripts/prove.sh` on
+2026-12-11 (milestone 46): all four smoke boots assert
+"PYROXENE BLK m=0000000000000078" — both arches on the
+modern transport (arm64 mmio Version 2 via the
+force-legacy=false global riding every attach string);
+prove exits 0 with 35 PASS lines: the negative group
+grew arm64-v1, a flagless (Version 1) device that must
+be rejected — zero BLK lines, banner, prompt and trap
+still present — and the persist group runs on v2
+end to end. kernel.bin 13840 of 16384, _end 0x53280
+(arm64 is size-uncapped; its kernel.bin is unchanged in
+role). Prior record:
 
 `./scripts/smoke.sh` and `./scripts/prove.sh` on
 2026-12-11 (milestone 45): all four smoke boots assert

@@ -23,20 +23,25 @@ context.
 
 ## State at last update
 
-- Modern-virtio track in progress (approved 2026-12-11;
-  live plan `~/.claude/plans/pyroxene.md`): M44
-  `fef5a7b` — prove enforces kernel.bin <= 16384 and
-  amd64 _end < 0x80000. M45 (the commit carrying this
-  update) — amd64 modern virtio-PCI: capability walk,
+- Modern-virtio track complete (approved and landed
+  2026-12-11): M44 `fef5a7b` — prove enforces
+  kernel.bin <= 16384 and amd64 _end < 0x80000. M45
+  `32c0fd0` — amd64 modern virtio-PCI: capability walk,
   fixed BAR4 rewrite to 0xfe000000 (OVMF parks it at
   0xc000000000, above the identity map), VERSION_1 +
   FEATURES_OK, "BLK m=" marker, modern-only prove boots
-  under both firmwares. Next: M46 arm64 virtio-mmio v2
-  (force-legacy=false inside all four attach strings;
-  v1 → diskless negative) — design in the plan file.
+  under both firmwares. M46 (the commit carrying this
+  update) — arm64 virtio-mmio v2: force-legacy=false
+  inside all four attach strings, v1 rejection counted
+  as prove's arm64-v1 negative. Both arches speak only
+  virtio 1.0 now.
 - Gate at this commit: smoke 4/4 boots, prove exit 0
-  with 34 PASS lines; kernel.bin 13840 (< 16384), _end
+  with 35 PASS lines; kernel.bin 13840 (< 16384), _end
   0x53280 (< 0x80000).
+- No live plan: next milestones come from the pool in
+  `~/.claude/plans/pyroxene.md` (real-hardware disk
+  driver, IOAPIC; amd64 PCID and board bring-up wait on
+  hardware; keep growing prove).
 - Earlier: disk-writes M41 `036eb63`, M42 `0ae66a3`,
   M43 `f4386a7` (all pushed; M44 onward not pushed).
 - Earlier tracks: exec M38 `622b5c3`, M39 `06f4f8a`,

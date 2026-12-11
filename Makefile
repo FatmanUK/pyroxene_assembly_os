@@ -32,7 +32,8 @@ VBLK_amd64	= -drive \
 	-device virtio-blk-pci,drive=fs0
 VBLK_arm64	= -drive \
 	format=raw,file=$(B)/arm64/fs.img,if=none,id=fs0,snapshot=on \
-	-device virtio-blk-device,drive=fs0
+	-device virtio-blk-device,drive=fs0 \
+	-global virtio-mmio.force-legacy=false
 
 OVMF_CODE	:= /usr/share/OVMF/OVMF_CODE_4M.fd
 OVMF_VARS	:= /usr/share/OVMF/OVMF_VARS_4M.fd

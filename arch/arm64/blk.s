@@ -1,12 +1,23 @@
-// Pyroxene arm64 virtio-blk: legacy MMIO transport
-// (Version 1 — QEMU virt's default). fdt.s probes every
-// "virtio,mmio" node and leaves the block device's base
-// in virtio_blk; 0 = no device (ELF debug boots have no
-// DTB and so no disk). Register map: 0x10 host features,
-// 0x20 guest features, 0x28 guest page size, 0x30 queue
-// sel, 0x38 queue num, 0x3c queue align, 0x40 queue PFN,
-// 0x50 notify, 0x70 status, 0x100 device config (blk: u64
-// capacity in sectors, guest-endian).
+// Pyroxene arm64 virtio-blk: modern MMIO transport
+// (Version 2 — M46; QEMU virt needs -global
+// virtio-mmio.force-legacy=false, which every attach
+// string carries. A v1 device fails fdt.s's version
+// check and degrades to the diskless boot). fdt.s
+// probes every "virtio,mmio" node and leaves the block
+// device's base in virtio_blk; 0 = no device (ELF debug
+// boots have no DTB and so no disk). Register map: 0x10
+// DeviceFeatures + 0x14 sel, 0x20 DriverFeatures + 0x24
+// sel (sel ALWAYS before the feature access), 0x30
+// queue sel, 0x34 num max, 0x38 num, 0x44 QueueReady,
+// 0x50 notify, 0x70 status, 0x80/0x84 desc lo/hi,
+// 0x90/0x94 driver (avail) lo/hi, 0xa0/0xa4 device
+// (used) lo/hi, 0x100 device config (blk: u64 capacity
+// in sectors). v2 registers are little-endian by spec
+// where v1 was guest-endian — we are LE, zero code
+// impact. VERSION_1 (feature bit 32) is required and
+// acknowledged, FEATURES_OK (status bit 3) must read
+// back set, and DRIVER_OK is written as 0x0f so it
+// stays up (never plain 7).
 // M33: one legacy split virtqueue in .bss (queue size
 // capped at 256 via QueueNum), polled: blk_read and
 // blk_write (M41) post the same 3-descriptor chain
@@ -39,7 +50,9 @@ blk_init:
 	str w9, [x19, #0x70]
 	mov w9, #3		// + DRIVER
 	str w9, [x19, #0x70]
-	str wzr, [x19, #0x20]	// guest features: none
+	mov x0, x19
+	bl blk_feat		// VERSION_1 or no disk
+	cbnz w0, 8f
 	ldr w9, [x19, #0x100]	// capacity, two LE halves
 	ldr w10, [x19, #0x104]
 	orr x20, x9, x10, lsl #32
@@ -57,10 +70,34 @@ blk_init:
 	ldp x19, x20, [sp], #16
 	ldp x29, x30, [sp], #16
 	ret
+8:
+	ldr x9, =virtio_blk	// no VERSION_1: no disk
+	str xzr, [x9]
+	b 9b
+
+blk_feat:	// x0 base -> w0 0 ok / 1 reject. Require
+	mov w9, #1	// and accept VERSION_1 (bit 32),
+	str w9, [x0, #0x14]	// nothing else, then
+	ldr w10, [x0, #0x10]	// FEATURES_OK must read
+	tbz w10, #0, 8f		// back set
+	str wzr, [x0, #0x24]	// sel ALWAYS before the
+	str wzr, [x0, #0x20]	// feature access
+	str w9, [x0, #0x24]
+	str w9, [x0, #0x20]
+	mov w9, #0x0b		// ACK|DRIVER|FEATURES_OK
+	str w9, [x0, #0x70]
+	ldr w10, [x0, #0x70]
+	tbz w10, #3, 8f
+	mov w0, #0
+	ret
+8:
+	mov w0, #1
+	ret
 
 blk_q:		// x0 base: size the queue, lay the ring
-	str wzr, [x0, #0x30]	// out, hand the PFN over,
-	ldr w9, [x0, #0x34]	// go DRIVER_OK. QueueNumMax:
+	stp x29, x30, [sp, #-16]!	// out, program the
+	str wzr, [x0, #0x30]	// addresses, QueueReady,
+	ldr w9, [x0, #0x34]	// DRIVER_OK. QueueNumMax:
 	cbz w9, 8f
 	mov w10, #256		// vq_ring is sized for 256
 	cmp w9, w10
@@ -69,9 +106,6 @@ blk_q:		// x0 base: size the queue, lay the ring
 	ldr x11, =vq_mask
 	sub w12, w9, #1
 	str w12, [x11]
-	mov w10, #4096
-	str w10, [x0, #0x28]	// guest page size
-	str w10, [x0, #0x3c]	// queue align
 	ldr x11, =vq_ring
 	add x12, x11, w9, uxtw #4	// avail = ring+16n
 	ldr x13, =vq_avail
@@ -86,21 +120,44 @@ blk_q:		// x0 base: size the queue, lay the ring
 	str x12, [x13]
 	strh wzr, [x12]		// used.flags/idx
 	strh wzr, [x12, #2]
-	add w14, w9, w9, lsl #3	// clen = 18n + 6: the
-	lsl w14, w14, #1	// desc+avail span blk_cl
-	add w14, w14, #6	// cleans per request
-	ldr x13, =vq_clen
-	str w14, [x13]
-	ldr x13, =vq_idx
-	strh wzr, [x13]
-	lsr x11, x11, #12
-	str w11, [x0, #0x40]	// queue PFN
-	mov w9, #7		// + DRIVER_OK
-	str w9, [x0, #0x70]
+	bl blk_qa		// clen, idx, Num and the
+	mov w9, #1		// addresses BEFORE
+	str w9, [x0, #0x44]	// QueueReady
+	mov w9, #0x0f		// + DRIVER_OK: FEATURES_OK
+	str w9, [x0, #0x70]	// stays set (never plain 7)
+	ldp x29, x30, [sp], #16
 	ret
 8:
 	ldr x9, =virtio_blk	// unusable: forget the disk
 	str xzr, [x9]
+	ldp x29, x30, [sp], #16
+	ret
+
+blk_qa:		// x0 base: desc/driver/device addresses
+	ldr x9, =vq_ring	// as explicit lo/hi pairs,
+	str w9, [x0, #0x80]	// plus vq_clen/vq_idx
+	lsr x10, x9, #32
+	str w10, [x0, #0x84]
+	ldr x11, =vq_avail
+	ldr x9, [x11]
+	str w9, [x0, #0x90]
+	lsr x10, x9, #32
+	str w10, [x0, #0x94]
+	ldr x11, =vq_used
+	ldr x9, [x11]
+	str w9, [x0, #0xa0]
+	lsr x10, x9, #32
+	str w10, [x0, #0xa4]
+	ldr x11, =vq_mask	// clen = 18n + 6: the
+	ldr w9, [x11]		// desc+avail span blk_cl
+	add w9, w9, #1		// cleans per request
+	add w14, w9, w9, lsl #3
+	lsl w14, w14, #1
+	add w14, w14, #6
+	ldr x13, =vq_clen
+	str w14, [x13]
+	ldr x13, =vq_idx
+	strh wzr, [x13]
 	ret
 
 blk_cl:			// x0 addr, x1 len: clean+invalidate
@@ -309,7 +366,7 @@ blk_check:	// the proof: sector 0 is a ustar header
 	ret
 
 	.section .rodata
-s_blk:	.asciz "PYROXENE BLK "
+s_blk:	.asciz "PYROXENE BLK m="
 s_disk:	.asciz "PYROXENE DISK OK\r\n"
 s_wblk:	.asciz "PYROXENE WBLK OK\r\n"
 s_nl:	.asciz "\r\n"

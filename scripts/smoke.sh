@@ -66,10 +66,7 @@ check() {
 }
 
 # the virtio disk's exact capacity, computed per image;
-# the m= marker proves the MODERN transport ran (M45 —
-# amd64 now; arm64 keeps the legacy line until M46)
-blk() { printf 'PYROXENE BLK %016x' \
-	$(( $(stat -c %s "$1") / 512 )); }
+# the m= marker proves the MODERN transport ran (M45/46)
 blkm() { printf 'PYROXENE BLK m=%016x' \
 	$(( $(stat -c %s "$1") / 512 )); }
 # snapshot=on: the guest writes (M41); boots must never
@@ -78,6 +75,8 @@ VBLK_AMD="-drive format=raw,file=build/amd64/fs.img,if=none,id=fs0,snapshot=on"
 VBLK_AMD="$VBLK_AMD -device virtio-blk-pci,drive=fs0"
 VBLK_A64="-drive format=raw,file=build/arm64/fs.img,if=none,id=fs0,snapshot=on"
 VBLK_A64="$VBLK_A64 -device virtio-blk-device,drive=fs0"
+# modern MMIO (Version 2) — the flag rides WITH the device
+VBLK_A64="$VBLK_A64 -global virtio-mmio.force-legacy=false"
 
 MP4=("PYROXENE SMP x4 OK" "PYROXENE MP x4 OK")
 # amd64 asserts the reaper's shootdown full ack alongside
@@ -89,7 +88,7 @@ AMD=("PYROXENE TLB PGE OK" "PYROXENE SHOOT OK" \
 A64=("PYROXENE TLB ASID OK" "PYROXENE CPUS 4" \
 	"PYROXENE DTB UART base=0000000009000000 clk=00000000016e3600" \
 	"PYROXENE DTB GIC d=0000000008000000 c=0000000008010000" \
-	"$(blk build/arm64/fs.img)")
+	"$(blkm build/arm64/fs.img)")
 
 WANTS=("${BASE[@]}" "${MP4[@]}" "${AMD[@]}")
 check amd64 "PYROXENE AMD64 BOOT OK" \

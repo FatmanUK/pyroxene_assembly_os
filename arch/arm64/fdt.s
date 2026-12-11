@@ -318,10 +318,12 @@ fdt_virtio:	// probe every "virtio,mmio" node for the
 	ret
 
 vio_node:	// x0 node: a "virtio,mmio" transport whose
-		// device answers magic / Version 1 /
-		// DeviceID 2 (block) stores its base. MMIO
-		// reads are fine here: fdt_early runs MMU-off
-		// and GiB 0 is device-mapped once it is on.
+		// device answers magic / Version 2 (modern
+		// MMIO — M46; a v1 device is REJECTED and
+		// the boot degrades to diskless) / DeviceID
+		// 2 (block) stores its base. MMIO reads are
+		// fine here: fdt_early runs MMU-off and
+		// GiB 0 is device-mapped once it is on.
 	stp x29, x30, [sp, #-16]!
 	stp x19, x20, [sp, #-16]!
 	mov x19, x0
@@ -343,8 +345,8 @@ vio_node:	// x0 node: a "virtio,mmio" transport whose
 	ldr w11, =0x74726976
 	cmp w10, w11
 	b.ne 9f
-	ldr w10, [x9, #4]	// Version 1 = legacy MMIO
-	cmp w10, #1
+	ldr w10, [x9, #4]	// Version 2 = modern MMIO
+	cmp w10, #2
 	b.ne 9f
 	ldr w10, [x9, #8]	// DeviceID 2 = block
 	cmp w10, #2
