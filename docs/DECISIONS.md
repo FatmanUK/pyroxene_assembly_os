@@ -398,6 +398,15 @@ this way. Append to it whenever a new decision is made.
   implementation reading our writer's output — a
   stronger proof than our own parser, which skips the
   checksum.
+- **The persistence proof is pure harness** (M43): no
+  kernel code exists only to prove durability. Boot 2 of
+  the persist group runs nothing but `cat keep.txt` on
+  the image boot 1 mutated — the NOTE OK line cannot
+  come from anywhere but the disk bytes, because
+  put_check prints PUT OK (a different lexicon entry)
+  and boot 2 never runs `put`. Durability is a property
+  of what M41/M42 already wrote, so the right proof is
+  observation, not mechanism.
 - **One DATE line format on both arches** ("PYROXENE
   DATE YYYY-MM-DD HH:MM:SS", digits written over a
   preset template): rtc_check prints it at boot (smoke

@@ -110,6 +110,7 @@ The serial console is the only output and the only input.
 | `-smp 4` and tick-based AP wait timeouts | `arch/*/smp.s` | DONE (M28): the CPU list is discovered (ACPI MADT / DTB `/cpus`) and `PYROXENE CPUS <n>` prints it; at most 3 secondaries are woken (3 idle slots), and the tick-based wait timeouts still deserve a first-boot eye |
 | 33-sector raw disk read, CHS | boot sectors | may need LBA (section 1) |
 | TCG DMA is cache-coherent | `arch/arm64/blk.s` | the driver already cleans+invalidates every DMA buffer and ring to PoC (`blk_cl`, dc civac) — QEMU cannot prove it, so the first real virtio/DMA device must verify the maintenance actually suffices (and that the SMMU, if any, is off or mapped) |
+| TCG device reads see guest stores (writes, M41) | `arch/arm64/blk.s` (blk_post) | a write's data leaves through the SAME pre-notify civac of blk_buf that reads use — on real DMA verify the device reads the written pattern, not stale lines (wblk_check is the on-target test: it must print WBLK OK on first boot) |
 | virtio legacy transports present | `arch/amd64/pci.s`, `arch/<arch>/blk.s` | real boards have no virtio at all (QEMU-only test rig) or modern-only devices; storage on hardware means an AHCI/NVMe/SD driver later |
 | TCG lacks PCID/INVPCID | commit history (M19) | real amd64 has both: PCID is pooled hardware work |
 | QEMU's PL011 raises RX per byte | `arch/arm64/console.s`, `irq.s` | a real PL011 asserts RXIM only at the IFLS fill level; RTIM (enabled, IMSC 0x50) must cover sub-trigger bytes — verify single keystrokes interrupt on first boot |

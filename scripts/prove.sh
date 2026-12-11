@@ -431,15 +431,31 @@ tasks() {
 
 # ---------------- persistence ------------------------------
 
-# Boots on an explicit COPY of fs.img (no snapshot): the
-# only prove boots whose writes must survive — host tar
-# then reads the mutated image (it verifies the header
-# checksum our fs_hdr never does: the interop proof).
+# Two boots per arch on ONE explicit COPY of fs.img (no
+# snapshot): the only prove boots whose writes survive.
+# Boot 1 puts keep.txt; host tar then reads the mutated
+# image (it verifies the header checksum our fs_hdr
+# never does: the interop proof); boot 2's independent
+# walk must cat back what boot 1 wrote — persistence.
 
-feed_put() {
+feed_keep() {
 	wait_prompt || return
 	sleep 0.2
 	printf 'put\r'
+	sleep 0.3
+	printf 'put keep.txt\r'
+	local i
+	for i in $(seq 1 100); do
+		grep -q "PYROXENE SAVED OK" "$log" && break
+		sleep 0.1
+	done
+	printf 'trap\r'
+}
+
+feed_catk() {
+	wait_prompt || return
+	sleep 0.2
+	printf 'cat keep.txt\r'
 	sleep 0.3
 	printf 'trap\r'
 }
@@ -458,8 +474,8 @@ persist() {
 		-kernel build/arm64/kernel.bin \
 		-drive format=raw,file=$out/persist-arm64.img,if=none,id=fs0 \
 		-device virtio-blk-device,drive=fs0"
-	run persist1-amd64 feed_put $PQ_AMD -smp 4
-	run persist1-arm64 feed_put $PQ_ARM -smp 4
+	run persist1-amd64 feed_keep $PQ_AMD -smp 4
+	run persist1-arm64 feed_keep $PQ_ARM -smp 4
 	for d in amd64 arm64; do
 		img="$out/persist-$d.img"
 		[ "$(grep -ac '^?' "$out/persist1-$d.log")" \
@@ -469,11 +485,23 @@ persist() {
 			bad "persist1-$d: host tar rejects it"
 		grep -qx 'note.txt' "$out/ptar" || \
 			bad "persist1-$d: note.txt not listed"
+		grep -qx 'keep.txt' "$out/ptar" || \
+			bad "persist1-$d: keep.txt not listed"
 		tar -xOf "$img" note.txt 2>/dev/null | \
 			cmp -s - <(printf 'PYROXENE PUT OK\n') \
 			|| bad "persist1-$d: note.txt content"
-		chk persist1-$d "PYROXENE PUT OK"
+		tar -xOf "$img" keep.txt 2>/dev/null | \
+			cmp -s - <(printf 'PYROXENE NOTE OK\n') \
+			|| bad "persist1-$d: keep.txt content"
+		chk persist1-$d "PYROXENE PUT OK" \
+			"PYROXENE SAVED OK"
 	done
+	# boot 2, same images: nothing is put — the NOTE OK
+	# line can only come from boot 1's bytes
+	run persist2-amd64 feed_catk $PQ_AMD -smp 4
+	run persist2-arm64 feed_catk $PQ_ARM -smp 4
+	chk persist2-amd64 "PYROXENE NOTE OK"
+	chk persist2-arm64 "PYROXENE NOTE OK"
 }
 
 # ---------------- negative tests --------------------------

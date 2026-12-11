@@ -6,21 +6,33 @@ Goal: a bare-metal assembly OS booting on amd64 and arm64
 (32-bit x86 dropped in M22), developed against QEMU, later
 real hardware via IP-KVM.
 
-Disk-writes track IN PROGRESS (approved 2026-12-11, live
-plan `~/.claude/plans/pyroxene.md`): M41 virtio-blk
-writes + snapshot=on artifact hygiene, M42 fs_new (ustar
-file creation, put_check every boot, shell `put`,
-host-tar interop in prove's persist group) — landed.
-Next: M43 two-boot persistence proof in prove (harness
-only; the kernel side is done and was verified by hand).
-Pool after this track: modern virtio, real-hardware
-disk, IOAPIC; amd64 PCID and board bring-up wait on
-hardware; grow `make prove` with every feature.
+Disk-writes track COMPLETE (approved and landed
+2026-12-11): M41 virtio-blk writes + snapshot=on
+artifact hygiene, M42 fs_new ustar file creation +
+host-tar interop, M43 the two-boot persistence proof
+(prove's persist group: boot 2 cats what boot 1 put).
+Next milestones to be decided in Plan Mode from the pool
+in `~/.claude/plans/pyroxene.md`: modern virtio 1.0
+transports, a real-hardware disk driver, IOAPIC; amd64
+PCID and board bring-up wait on hardware; grow
+`make prove` with every feature.
 
 ## 2. State of Play
 
 Scaffold landed and smoke-tested (2026-12-07):
 
+- Milestone 43 (2026-12-11): persistence across boots —
+  pure harness, zero kernel bytes (that was the point:
+  M41/M42 already made the bytes durable; M43 asserts
+  it). prove's persist group became two boots per arch
+  on ONE explicit image copy: boot 1 runs `put` (the
+  bare-name ?) and `put keep.txt` (SAVED OK awaited in
+  the live log, the feed_tasks pattern), host tar then
+  lists note.txt AND keep.txt and byte-compares both;
+  boot 2 runs nothing but `cat keep.txt` — its NOTE OK
+  line can only come from boot 1's bytes surviving the
+  QEMU exit and a fresh boot's independent walk. PASS
+  30 -> 32 (persist2-amd64/arm64).
 - Milestone 42 (2026-12-11): files created on the disk.
   fs_new (fs.s; NOT fs_put — that is the cat printer)
   appends name/content(<= 512 B) to the archive: fs_end
@@ -542,6 +554,28 @@ Scaffold landed and smoke-tested (2026-12-07):
   verifies what it writes.
 
 ## 5. Tested & Passing Status Confirmation
+
+`./scripts/smoke.sh` and `./scripts/prove.sh` on
+2026-12-11 (milestone 43): prove exits 0 with 32 PASS
+lines — the persist group boots each arch twice on one
+explicit image copy: boot 1 asserts PUT OK + SAVED OK,
+exactly one ? (the bare put), and host tar lists AND
+byte-compares note.txt and keep.txt from the mutated
+image; boot 2 asserts PYROXENE NOTE OK from nothing but
+`cat keep.txt` — boot 1's bytes, re-found by a fresh
+boot's walk. smoke stays 4/4 (no kernel change; amd64
+_end 0x53280, kernel.bin 13376). Prior record:
+
+`./scripts/smoke.sh` and `./scripts/prove.sh` on
+2026-12-11 (milestone 42, `0ae66a3`): all four boots
+additionally assert "PYROXENE PUT OK" (the content of a
+note.txt the kernel creates on the disk and cats back);
+prove exits 0 with 30 PASS lines — props asserts the
+note.txt ls line and the persist group boots an
+explicit image copy per arch, asserting the bare-put ?
+(exactly one) and the host-tar list + byte-compare of
+the guest-written file. amd64 _end 0x53280, kernel.bin
+13376 of 16384. Prior record:
 
 `./scripts/smoke.sh` and `./scripts/prove.sh` on
 2026-12-11 (milestone 41): all four boots additionally
