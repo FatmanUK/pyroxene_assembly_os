@@ -23,25 +23,24 @@ context.
 
 ## State at last update
 
-- Exec track complete (planned with the user and landed
-  2026-12-10): programs from disk. M38 `622b5c3`
-  (fs_find/fs_load, per-task code pages, probe.bin, EXEC
-  OK); M39 `06f4f8a` (syscall 7 putc gate-only, hello.bin
-  prints HELLO OK, shell `run <file>`); M40 (the commit
-  carrying this update): UBASE 0x4000000000, vm_umapv
-  with non-present-level handling, multi-page loads (cap
-  16 KiB), big.bin prints BIG OK from page 2, fat.bin
-  oversize negative.
+- Disk-writes track in progress (approved 2026-12-11;
+  live plan `~/.claude/plans/pyroxene.md`): M41 (the
+  commit carrying this update) — blk_write (T_OUT = the
+  read chain with d1's WRITE flag dropped), wblk_check
+  last-sector roundtrip (WBLK OK every boot), shell
+  `write <s> <v>`, snapshot=on on every test/run attach
+  (guest writes never dirty build artifacts), fs.img
+  truncated to 120 sectors. Next: M42 fs_new (create a
+  file in the ustar archive — NOTE fs_put is the cat
+  PRINTER, do not reuse the name), M43 two-boot
+  persistence proof — full design in the plan file.
 - Gate at this commit: smoke 4/4 boots, prove exit 0
-  with 28 PASS lines; amd64 _end 0x52280 (< 0x80000),
-  kernel.bin 12272 (< 16384).
-- No live plan: next milestones come from the pool in
-  `~/.claude/plans/pyroxene.md` (storage follow-ons —
-  writes, modern virtio, real-hardware disk; IOAPIC;
-  amd64 PCID and board bring-up wait on hardware; keep
-  growing prove).
-- Earlier tracks: M35 `816e2ad`, M36 `161b480`, M37
-  `bad09b7` (plumbing); M32 `25a07f6`, M33 `1ab8ed9`,
-  M34 `b6efc7f` (storage). Everything through `bad09b7`
-  is pushed; M38 onward NOT pushed yet.
+  with 28 PASS lines; amd64 _end 0x53280 (< 0x80000),
+  kernel.bin 12640 (< 16384).
+- Earlier tracks: exec M38 `622b5c3`, M39 `06f4f8a`,
+  M40 `4bc69d3` (+ docs `12bc137`, `92d59b4`); plumbing
+  M35 `816e2ad`, M36 `161b480`, M37 `bad09b7`; storage
+  M32 `25a07f6`, M33 `1ab8ed9`, M34 `b6efc7f`.
+  Everything through `92d59b4` is pushed; M41 onward NOT
+  pushed yet.
 - Working tree at commit: clean.

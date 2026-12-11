@@ -333,12 +333,23 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   Makefile) is attached to EVERY QEMU invocation (run
   targets, smoke, prove); it carries no 0x55AA so SeaBIOS/
   OVMF fall through to the real boot disk.
-- virtio queue (M33): ONE legacy split virtqueue, polled,
-  single caller (BSP main thread), one request in flight;
-  blk_read -> 3-desc chain (hdr/data/status) into blk_buf,
-  bounded used.idx poll (~3 s of ticks), returns the
-  status byte (reads past capacity give IOERR — prove's
-  negative test). The ring lives in .bss (12 KiB, sized
+- virtio queue (M33, writes M41): ONE legacy split
+  virtqueue, polled, single caller (BSP main thread), one
+  request in flight; blk_read/blk_write -> the same
+  3-desc chain (hdr/data/status) through blk_buf, bounded
+  used.idx poll (~3 s of ticks), returns the status byte
+  (reads AND writes past capacity give IOERR — prove's
+  negative tests). A write is the read chain with header
+  type 1 (T_OUT) and d1's WRITE flag DROPPED (flags NEXT
+  only: the device READS the data of a write); d2 keeps
+  WRITE. arm64 needs no new cache maintenance — the
+  pre-notify civac of blk_buf already publishes write
+  data for device DMA (real-DMA caveat unchanged,
+  HARDWARE.md). blk_cap (.data) holds the capacity;
+  wblk_check roundtrips a pattern through the LAST sector
+  (scratch, outside the archive) -> WBLK OK every boot.
+  bfill/bcmp (blk.s) fill/compare blk_buf against a
+  pattern qword — shared with shell `write`. The ring lives in .bss (12 KiB, sized
   for queue 256: legacy PCI cannot SHRINK the device's
   size, only mmio's QueueNum can) — remember .bss is not
   zeroed at load: avail/used idx are zeroed by blk_q
@@ -349,6 +360,18 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
 - Makefile trap: an inline comment after a variable value
   embeds trailing whitespace in the value — keep comments on
   their own line.
+- Data-disk hygiene (M41): the guest can WRITE, so NO
+  QEMU consumer may boot build/<arch>/fs.img read-write —
+  the fs.img rule depends only on fs/* + UPROGS and would
+  never rebuild a dirtied image, and prove's static tar
+  checks read it. Every attach carries snapshot=on
+  (Makefile run targets, smoke, prove) EXCEPT prove's
+  persist group, which boots an explicit per-run copy
+  (overlays discard and are host-unreadable). fs.img is
+  truncated to 61440 B = 120 sectors = exactly 6 tar
+  records — keep any resize record-aligned. Scratch
+  budget: shell-write tests use sector 0x70, wblk_check
+  the last sector; fs_new (M42) reserves it.
 - User mode: amd64 runs a kernel GDT (user.s; per-CPU
   TSSes with rsp0, installed BEFORE trap_init — the
   gates use selector 0x08 of the new GDT, nothing depends

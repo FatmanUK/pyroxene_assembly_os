@@ -349,6 +349,32 @@ this way. Append to it whenever a new decision is made.
   loops are PC-relative with their reap keyed on
   ucnt=0; moving either to UBASE would churn proven
   paths for no proof.
+- **One parameterized request chain, not a parallel write
+  path** (M41): blk_desc takes the virtio type (T_IN 0 /
+  T_OUT 1) and flips only d1's flags; blk_read/blk_write
+  are 2-line shims onto blk_rw. A separate write
+  descriptor builder would duplicate the ring mechanics
+  for two differing fields.
+- **snapshot=on per drive, not copies and not -snapshot**
+  (M41): the guest can write, and a dirtied
+  build/<arch>/fs.img would never be rebuilt (the rule's
+  deps don't cover it) while prove's static tar checks
+  read it. Per-drive snapshot=on is one token on four
+  existing strings and leaves OVMF VARS and the vvfat ESP
+  alone (global -snapshot would overlay them too).
+  Persistence tests (M43) instead boot an explicit copy —
+  an overlay neither persists nor is host-readable.
+- **Boot-time write check on all four boots** (M41):
+  wblk_check roundtrips a pattern through the LAST sector
+  — scratch, outside the archive — because snapshot
+  overlays make writes harmless everywhere and smoke
+  coverage is the project norm. The last sector is also
+  why fs_new (M42) reserves it.
+- **fs.img is truncated to 61440 B** (M41): 120 sectors =
+  exactly 6 tar records, record-aligned so host tar never
+  sees a short record; headroom for M42's appends. The
+  BLK assertions derive from the file size, so smoke and
+  prove adjusted themselves.
 - **One DATE line format on both arches** ("PYROXENE
   DATE YYYY-MM-DD HH:MM:SS", digits written over a
   preset template): rtc_check prints it at boot (smoke

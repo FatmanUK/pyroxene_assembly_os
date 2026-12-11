@@ -174,6 +174,39 @@ cmd_read:		// read <hexsector>: the sector's
 	call con_puts
 	ret
 
+cmd_write:	// write <hexsector> <hexqword>: fill a
+	pushq %rbp	// sector with the qword and read it
+	pushq %r12	// back — the roundtrip proof, or
+	call parse_hex	// the error line (negative test)
+	movq %rax, %rbp		// sector
+	call parse_hex
+	movq %rax, %r12		// pattern
+	call bfill		// %rax = the pattern
+	movq %rbp, %rdi
+	call blk_write
+	testl %eax, %eax
+	jnz 8f
+	xorl %eax, %eax		// scrub before the re-read
+	call bfill
+	movq %rbp, %rdi
+	call blk_read
+	testl %eax, %eax
+	jnz 8f
+	movq %r12, %rax
+	call bcmp
+	testl %eax, %eax
+	jz 8f
+	leaq s_wrok(%rip), %rsi
+	call con_puts
+	jmp 7f
+8:
+	leaq s_derr(%rip), %rsi
+	call con_puts
+7:
+	popq %r12
+	popq %rbp
+	ret
+
 cmd_trap:
 	int3			// deliberate: dump and halt
 	ret
@@ -404,11 +437,13 @@ c_send:	.asciz "send"
 c_date:	.asciz "date"
 c_run:	.asciz "run"
 e_what:	.asciz "?\r\n"
-h_txt:	.asciz "help ticks date mem peek <a> poke <a> <v> read <s> ls cat <f> ps kill <n> spawn <n> run <f> send <n> <v> trap\r\n"
+h_txt:	.asciz "help ticks date mem peek <a> poke <a> <v> read <s> write <s> <v> ls cat <f> ps kill <n> spawn <n> run <f> send <n> <v> trap\r\n"
 c_read:	.asciz "read"
+c_writ:	.asciz "write"
 c_ls:	.asciz "ls"
 c_cat:	.asciz "cat"
 s_read:	.asciz "PYROXENE READ "
+s_wrok:	.asciz "PYROXENE WRITE OK\r\n"
 s_derr:	.asciz "PYROXENE DISK ERR\r\n"
 	.balign 8
 ctab:	.quad c_help, cmd_help	// (word, handler) pairs;
@@ -417,6 +452,7 @@ ctab:	.quad c_help, cmd_help	// (word, handler) pairs;
 	.quad c_peek, cmd_peek
 	.quad c_poke, cmd_poke
 	.quad c_read, cmd_read
+	.quad c_writ, cmd_write
 	.quad c_ls, cmd_ls
 	.quad c_cat, cmd_cat
 	.quad c_ps, cmd_ps

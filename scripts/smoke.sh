@@ -22,7 +22,8 @@ BASE=("PYROXENE MEM" "PYROXENE VM OK" "REUSE OK" \
 	"PYROXENE IPC OK" "PYROXENE RX OK" \
 	"PYROXENE EXEC OK" "PYROXENE HELLO OK" \
 	"PYROXENE BIG OK" \
-	"PYROXENE DISK OK" "PYROXENE FS OK" \
+	"PYROXENE DISK OK" "PYROXENE WBLK OK" \
+	"PYROXENE FS OK" \
 	"PYROXENE DATE 2" \
 	"pyx>" "PYROXENE TRAP")
 
@@ -67,9 +68,11 @@ check() {
 # the virtio disk's exact capacity, computed per image
 blk() { printf 'PYROXENE BLK %016x' \
 	$(( $(stat -c %s "$1") / 512 )); }
-VBLK_AMD="-drive format=raw,file=build/amd64/fs.img,if=none,id=fs0"
+# snapshot=on: the guest writes (M41); boots must never
+# dirty the build artifact
+VBLK_AMD="-drive format=raw,file=build/amd64/fs.img,if=none,id=fs0,snapshot=on"
 VBLK_AMD="$VBLK_AMD -device virtio-blk-pci,drive=fs0"
-VBLK_A64="-drive format=raw,file=build/arm64/fs.img,if=none,id=fs0"
+VBLK_A64="-drive format=raw,file=build/arm64/fs.img,if=none,id=fs0,snapshot=on"
 VBLK_A64="$VBLK_A64 -device virtio-blk-device,drive=fs0"
 
 MP4=("PYROXENE SMP x4 OK" "PYROXENE MP x4 OK")

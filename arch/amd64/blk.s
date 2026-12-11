@@ -8,16 +8,21 @@
 // config starts with the u64 capacity in sectors.
 // M33: one legacy split virtqueue in .bss (sized for a
 // queue of <=256 — QEMU's default is 256 and legacy PCI
-// cannot shrink it), polled: blk_read posts a 3-descriptor
-// chain (header / 512-byte data / status) and waits on
-// used.idx with a tick bound. Single caller (BSP main
-// thread: boot checks, shell) — no locking, one request
-// in flight. x86 stores are ordered and OUT serialises,
-// so no barriers are needed before the notify.
+// cannot shrink it), polled: blk_read/blk_write (M41)
+// post the same 3-descriptor chain (header / 512-byte
+// data / status; a write flips the header type to T_OUT
+// and drops d1's WRITE flag — the device READS the data
+// of a write) and wait on used.idx with a tick bound.
+// Single caller (BSP main thread: boot checks, shell) —
+// no locking, one request in flight. x86 stores are
+// ordered and OUT serialises, so no barriers are needed
+// before the notify.
 
 	.code64
 	.section .text
 	.global blk_init, blk_check, blk_read, blk_buf
+	.global blk_write, wblk_check, blk_cap
+	.global bfill, bcmp
 
 blk_init:
 	pushq %rbp
@@ -44,6 +49,7 @@ blk_init:
 	inl %dx, %eax
 	shlq $32, %rax
 	orq %rax, %rbp
+	movq %rbp, blk_cap(%rip)
 	leaq s_blk(%rip), %rsi
 	call con_puts
 	movq %rbp, %rax
@@ -100,9 +106,9 @@ blk_q:			// queue 0: read its size, lay the
 	movl $0, blk_io(%rip)	// unusable: forget the disk
 	ret
 
-blk_desc:		// %rdi sector: header + the fixed
-	leaq blk_hdr(%rip), %rax	// 3-descriptor chain
-	movl $0, (%rax)		// type: IN (a read)
+blk_desc:	// %rdi sector, %esi type (0 T_IN / 1
+	leaq blk_hdr(%rip), %rax	// T_OUT): header +
+	movl %esi, (%rax)	// the fixed 3-desc chain
 	movl $0, 4(%rax)
 	movq %rdi, 8(%rax)
 	movb $0xff, blk_sts(%rip)
@@ -112,9 +118,14 @@ blk_desc:		// %rdi sector: header + the fixed
 	movw $1, 12(%rcx)	// NEXT
 	movw $1, 14(%rcx)
 	leaq blk_buf(%rip), %rax
-	movq %rax, 16(%rcx)	// d1: data, device-written
-	movl $512, 24(%rcx)
-	movw $3, 28(%rcx)	// NEXT|WRITE
+	movq %rax, 16(%rcx)	// d1: data — the device
+	movl $512, 24(%rcx)	// WRITES a read, READS a
+	movl $3, %eax		// write: NEXT|WRITE vs NEXT
+	testl %esi, %esi
+	jz 2f
+	movl $1, %eax
+2:
+	movw %ax, 28(%rcx)
 	movw $2, 30(%rcx)
 	leaq blk_sts(%rip), %rax
 	movq %rax, 32(%rcx)	// d2: status, device-written
@@ -124,7 +135,15 @@ blk_desc:		// %rdi sector: header + the fixed
 	ret
 
 blk_read:		// %rdi sector -> %rax 0 ok / else
-	movl blk_io(%rip), %edx	// err; data lands in blk_buf
+	xorl %esi, %esi	// err; data lands in blk_buf
+	jmp blk_rw
+
+blk_write:		// %rdi sector -> %rax 0 ok / else
+	movl $1, %esi	// err; blk_buf's 512 B hit disk
+	jmp blk_rw
+
+blk_rw:			// %rdi sector, %esi type
+	movl blk_io(%rip), %edx
 	testl %edx, %edx
 	jnz 1f
 	movl $1, %eax
@@ -159,6 +178,56 @@ blk_read:		// %rdi sector -> %rax 0 ok / else
 	movzbl blk_sts(%rip), %eax
 	ret
 
+bfill:		// %rax qword: fill blk_buf with 64 of
+	leaq blk_buf(%rip), %rdi	// it
+	movl $64, %ecx
+	rep stosq
+	ret
+
+bcmp:		// %rax qword -> %eax 1 if blk_buf is
+	leaq blk_buf(%rip), %rcx	// 64 of it / 0
+	movl $64, %edx
+1:
+	cmpq %rax, (%rcx)
+	jne 2f
+	addq $8, %rcx
+	decl %edx
+	jnz 1b
+	movl $1, %eax
+	ret
+2:
+	xorl %eax, %eax
+	ret
+
+wblk_check:	// the proof: a pattern written to the
+	pushq %rbp	// LAST sector reads back equal.
+	movl blk_io(%rip), %edx	// That sector is scratch,
+	testl %edx, %edx	// outside the archive.
+	jz 9f
+	movabsq $0xb10cda7ab10cda7a, %rax
+	call bfill
+	movq blk_cap(%rip), %rbp
+	decq %rbp
+	movq %rbp, %rdi
+	call blk_write
+	testl %eax, %eax
+	jnz 9f
+	xorl %eax, %eax		// scrub before the re-read
+	call bfill
+	movq %rbp, %rdi
+	call blk_read
+	testl %eax, %eax
+	jnz 9f
+	movabsq $0xb10cda7ab10cda7a, %rax
+	call bcmp
+	testl %eax, %eax
+	jz 9f
+	leaq s_wblk(%rip), %rsi
+	call con_puts
+9:
+	popq %rbp
+	ret
+
 blk_check:	// the proof: sector 0 is a ustar header
 	movl blk_io(%rip), %edx
 	testl %edx, %edx
@@ -179,10 +248,13 @@ blk_check:	// the proof: sector 0 is a ustar header
 	.section .rodata
 s_blk:	.asciz "PYROXENE BLK "
 s_disk:	.asciz "PYROXENE DISK OK\r\n"
+s_wblk:	.asciz "PYROXENE WBLK OK\r\n"
 s_nl:	.asciz "\r\n"
 
 	.section .data
 	.balign 8
+blk_cap:
+	.quad 0
 vq_avail:
 	.quad 0
 vq_used:

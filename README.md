@@ -103,13 +103,18 @@ the smoke test on every run:
   and is discovered at runtime — a PCI bus-0 scan for the
   transitional device on amd64, a probe of the DTB's
   `virtio,mmio` transports on arm64 — and its capacity is
-  printed and asserted (`BLK <sectors>`). Sectors are read
-  through a polled legacy virtqueue (`DISK OK` proves
-  sector 0 parses as the disk's ustar header; the shell's
-  `read <sector>` is driven by the harness both in range
-  and past the capacity, where the device must report an
-  error). On arm64 every DMA buffer is cleaned/invalidated
-  to PoC — a no-op under QEMU, required on real hardware.
+  printed and asserted (`BLK <sectors>`). Sectors are
+  read and written through a polled legacy virtqueue
+  (`DISK OK` proves sector 0 parses as the disk's ustar
+  header; `WBLK OK` proves a write roundtrips through
+  the last sector on every boot; the shell's
+  `read <sector>` and `write <sector> <val>` are driven
+  by the harness both in range and past the capacity,
+  where the device must report an error). Test boots
+  attach the disk with `snapshot=on` so guest writes
+  never dirty the build artifact. On arm64 every DMA
+  buffer is cleaned/invalidated to PoC — a no-op under
+  QEMU, required on real hardware.
 - **Filesystem**: the data disk is a plain POSIX ustar
   archive (built by `tar` from `fs/`), read by a
   sequential header walk — `ls` and `cat <name>` in the

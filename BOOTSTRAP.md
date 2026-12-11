@@ -6,20 +6,38 @@ Goal: a bare-metal assembly OS booting on amd64 and arm64
 (32-bit x86 dropped in M22), developed against QEMU, later
 real hardware via IP-KVM.
 
-Exec track COMPLETE (planned and landed 2026-12-10): M38
-private code pages + the fs_load loader, M39 putc
-syscall + hello.bin + shell `run <file>`, M40 fixed user
-VA (UBASE 0x4000000000) + multi-page programs. Next
-milestones to be decided in Plan Mode from the pool in
-`~/.claude/plans/pyroxene.md`: storage follow-ons
-(writes, modern virtio, real-hardware disk), IOAPIC;
-amd64 PCID and board bring-up wait on hardware; grow
-`make prove` with every feature.
+Disk-writes track IN PROGRESS (approved 2026-12-11, live
+plan `~/.claude/plans/pyroxene.md`): M41 virtio-blk
+writes + snapshot=on artifact hygiene (landed). Next:
+M42 fs_new (create a file in the ustar archive, boot
+put_check, shell `put`, host-tar interop), M43 two-boot
+persistence proof in prove. Pool after this track:
+modern virtio, real-hardware disk, IOAPIC; amd64 PCID
+and board bring-up wait on hardware; grow `make prove`
+with every feature.
 
 ## 2. State of Play
 
 Scaffold landed and smoke-tested (2026-12-07):
 
+- Milestone 41 (2026-12-11): virtio-blk writes. A write
+  is the read chain with header type T_OUT (1) and d1's
+  WRITE flag dropped (the device READS write data);
+  blk_desc takes the type, blk_read/blk_write are shims
+  onto blk_rw; blk_cap (.data) records the capacity.
+  wblk_check roundtrips a pattern (bfill/bcmp) through
+  the LAST sector -> WBLK OK on all four boots; shell
+  `write <s> <v>` is the same roundtrip (WRITE OK;
+  past-capacity -> DISK ERR, the second counted negative
+  in prove's props). Artifact hygiene: every test/run
+  attach gained snapshot=on (verified on raw drives,
+  QEMU 8.2) so guest writes never dirty
+  build/<arch>/fs.img, which the Makefile would never
+  rebuild; fs.img truncated to 61440 B (120 sectors = 6
+  tar records) for M42 headroom — BLK assertions derive
+  from file size and adjusted themselves. arm64 needed
+  no new cache maintenance (the pre-notify civac of
+  blk_buf publishes write data for DMA).
 - Milestone 40 (2026-12-10): fixed user VA + multi-page
   programs. UBASE = 0x4000000000, unmapped in kernel
   tables on both arches (amd64 PDPT idx 256 above the
@@ -493,6 +511,19 @@ Scaffold landed and smoke-tested (2026-12-07):
   `arch/<arch>/vm.s`.
 
 ## 5. Tested & Passing Status Confirmation
+
+`./scripts/smoke.sh` and `./scripts/prove.sh` on
+2026-12-11 (milestone 41): all four boots additionally
+assert "PYROXENE WBLK OK" (a write roundtrips through
+the disk's last sector) and "PYROXENE BLK
+0000000000000078" (the 120-sector image); prove exits 0
+with 28 PASS lines — props drives `write 70 ...` (WRITE
+OK) and `write 1000000 1`, asserting EXACTLY two DISK
+ERR lines (read + write negatives); the static check
+pins fs.img at 61440 B. Guest writes verified not to
+touch the build artifacts (md5 before/after a writing
+boot, snapshot=on). amd64 _end 0x53280, kernel.bin 12640
+of 16384. Prior record:
 
 `./scripts/smoke.sh` and `./scripts/prove.sh` on
 2026-12-10 (milestone 40): all four boots additionally

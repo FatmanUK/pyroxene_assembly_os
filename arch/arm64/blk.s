@@ -8,17 +8,25 @@
 // 0x50 notify, 0x70 status, 0x100 device config (blk: u64
 // capacity in sectors, guest-endian).
 // M33: one legacy split virtqueue in .bss (queue size
-// capped at 256 via QueueNum), polled: blk_read posts a
-// 3-descriptor chain (header / 512-byte data / status)
-// and waits on used.idx with a tick bound. Single caller
-// (BSP main thread: boot checks, shell) — no locking, one
-// request in flight. Every buffer the device touches is
+// capped at 256 via QueueNum), polled: blk_read and
+// blk_write (M41) post the same 3-descriptor chain
+// (header / 512-byte data / status; a write flips the
+// header type to T_OUT and drops d1's WRITE flag — the
+// device READS the data of a write) and wait on used.idx
+// with a tick bound. Single caller (BSP main thread:
+// boot checks, shell) — no locking, one request in
+// flight. Every buffer the device touches is
 // cleaned+invalidated to PoC (blk_cl): QEMU's TCG is
 // cache-coherent so this is a no-op there, real DMA is
 // not — the gate cannot prove this part (HARDWARE.md).
+// The pre-notify civac of blk_buf already makes write
+// data visible for device DMA: writes need no new
+// maintenance.
 
 	.section .text
 	.global blk_init, blk_check, blk_read, blk_buf
+	.global blk_write, wblk_check, blk_cap
+	.global bfill, bcmp
 
 blk_init:
 	stp x29, x30, [sp, #-16]!
@@ -35,6 +43,8 @@ blk_init:
 	ldr w9, [x19, #0x100]	// capacity, two LE halves
 	ldr w10, [x19, #0x104]
 	orr x20, x9, x10, lsl #32
+	ldr x9, =blk_cap
+	str x20, [x9]
 	ldr x0, =s_blk
 	bl con_puts
 	mov x0, x20
@@ -104,9 +114,9 @@ blk_cl:			// x0 addr, x1 len: clean+invalidate
 	dsb sy
 	ret
 
-blk_desc:		// x0 sector: header + the fixed
-	ldr x9, =blk_hdr	// 3-descriptor chain
-	str wzr, [x9]		// type: IN (a read)
+blk_desc:	// x0 sector, w1 type (0 T_IN / 1
+	ldr x9, =blk_hdr	// T_OUT): header + the
+	str w1, [x9]		// fixed 3-desc chain
 	str wzr, [x9, #4]
 	str x0, [x9, #8]
 	ldr x10, =blk_sts
@@ -120,10 +130,13 @@ blk_desc:		// x0 sector: header + the fixed
 	strh w12, [x11, #12]
 	strh w12, [x11, #14]
 	ldr x9, =blk_buf
-	str x9, [x11, #16]	// d1: data, device-written
-	mov w12, #512
-	str w12, [x11, #24]
-	mov w12, #3		// NEXT|WRITE
+	str x9, [x11, #16]	// d1: data — the device
+	mov w12, #512		// WRITES a read, READS a
+	str w12, [x11, #24]	// write: NEXT|WRITE vs NEXT
+	mov w12, #3
+	mov w13, #1
+	cmp w1, #0
+	csel w12, w12, w13, eq
 	strh w12, [x11, #28]
 	mov w12, #2
 	strh w12, [x11, #30]
@@ -135,9 +148,9 @@ blk_desc:		// x0 sector: header + the fixed
 	strh wzr, [x11, #46]
 	ret
 
-blk_post:	// x0 sector (x19 = base): build the
-	stp x29, x30, [sp, #-16]!	// request, publish
-	bl blk_desc		// it, clean, notify
+blk_post:	// x0 sector, w1 type (x19 = base):
+	stp x29, x30, [sp, #-16]!	// build the request,
+	bl blk_desc		// publish it, clean, notify
 	ldr x9, =vq_idx
 	ldrh w10, [x9]
 	ldr x11, =vq_mask
@@ -167,8 +180,16 @@ blk_post:	// x0 sector (x19 = base): build the
 	ldp x29, x30, [sp], #16
 	ret
 
-blk_read:		// x0 sector -> w0 0 ok / else err;
-	stp x29, x30, [sp, #-16]!	// data in blk_buf
+blk_read:	// x0 sector -> w0 0 ok / else err;
+	mov w1, #0	// data lands in blk_buf
+	b blk_rw
+
+blk_write:	// x0 sector -> w0 0 ok / else err;
+	mov w1, #1	// blk_buf's 512 B hit the disk
+	b blk_rw
+
+blk_rw:			// x0 sector, w1 type
+	stp x29, x30, [sp, #-16]!
 	stp x19, x20, [sp, #-16]!
 	ldr x9, =virtio_blk
 	ldr x19, [x9]
@@ -210,6 +231,60 @@ blk_read:		// x0 sector -> w0 0 ok / else err;
 	ldp x29, x30, [sp], #16
 	ret
 
+bfill:		// x0 qword: fill blk_buf with 64 of it
+	ldr x9, =blk_buf
+	add x10, x9, #512
+1:
+	str x0, [x9], #8
+	cmp x9, x10
+	b.lo 1b
+	ret
+
+bcmp:		// x0 qword -> w0 1 if blk_buf is 64 of
+	ldr x9, =blk_buf	// it / 0
+	add x10, x9, #512
+1:
+	ldr x11, [x9], #8
+	cmp x11, x0
+	b.ne 2f
+	cmp x9, x10
+	b.lo 1b
+	mov w0, #1
+	ret
+2:
+	mov w0, #0
+	ret
+
+wblk_check:	// the proof: a pattern written to the
+	stp x29, x30, [sp, #-16]!	// LAST sector reads
+	stp x19, x20, [sp, #-16]!	// back equal. That
+	ldr x9, =virtio_blk	// sector is scratch,
+	ldr x9, [x9]		// outside the archive.
+	cbz x9, 9f
+	ldr x20, =0xb10cda7ab10cda7a
+	mov x0, x20
+	bl bfill
+	ldr x9, =blk_cap
+	ldr x19, [x9]
+	sub x19, x19, #1
+	mov x0, x19
+	bl blk_write
+	cbnz w0, 9f
+	mov x0, #0		// scrub before the re-read
+	bl bfill
+	mov x0, x19
+	bl blk_read
+	cbnz w0, 9f
+	mov x0, x20
+	bl bcmp
+	cbz w0, 9f
+	ldr x0, =s_wblk
+	bl con_puts
+9:
+	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
 blk_check:	// the proof: sector 0 is a ustar header
 	stp x29, x30, [sp, #-16]!
 	ldr x9, =virtio_blk
@@ -236,10 +311,13 @@ blk_check:	// the proof: sector 0 is a ustar header
 	.section .rodata
 s_blk:	.asciz "PYROXENE BLK "
 s_disk:	.asciz "PYROXENE DISK OK\r\n"
+s_wblk:	.asciz "PYROXENE WBLK OK\r\n"
 s_nl:	.asciz "\r\n"
 
 	.section .data
 	.balign 8
+blk_cap:
+	.quad 0
 vq_avail:
 	.quad 0
 vq_used:

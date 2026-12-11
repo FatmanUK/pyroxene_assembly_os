@@ -27,7 +27,8 @@ BASE=("PYROXENE MEM" "PYROXENE VM OK" "REUSE OK" \
 	"PYROXENE IPC OK" "PYROXENE RX OK" \
 	"PYROXENE EXEC OK" "PYROXENE HELLO OK" \
 	"PYROXENE BIG OK" \
-	"PYROXENE DISK OK" "PYROXENE FS OK" \
+	"PYROXENE DISK OK" "PYROXENE WBLK OK" \
+	"PYROXENE FS OK" \
 	"PYROXENE DATE 2" \
 	"pyx>" "PYROXENE TRAP")
 
@@ -69,8 +70,8 @@ static_checks() {
 			bad "$f: big.bin missing"
 		grep -qx 'fat.bin' "$out/tar" || \
 			bad "$f: fat.bin missing"
-		[ $(( $(st $f) % 512 )) = 0 ] || \
-			bad "$f: not sector-sized"
+		[ "$(st $f)" = 61440 ] || \
+			bad "$f: not the 120-sector image"
 	done
 	# style: <=70 columns at 8-char tabs; string lines and
 	# comment-only lines are exempt (RULES.md)
@@ -133,10 +134,13 @@ chk() {			# chk NAME WANT... against its log
 	fi
 }
 
-# the virtio data disk rides on every boot
-V_AMD="-drive format=raw,file=build/amd64/fs.img,if=none,id=fs0 \
+# the virtio data disk rides on every boot. snapshot=on:
+# the guest writes (M41); only the persist group boots a
+# real copy, everything else must never dirty the
+# artifact (the fs.img rule would not rebuild it)
+V_AMD="-drive format=raw,file=build/amd64/fs.img,if=none,id=fs0,snapshot=on \
 	-device virtio-blk-pci,drive=fs0"
-V_A64="-drive format=raw,file=build/arm64/fs.img,if=none,id=fs0 \
+V_A64="-drive format=raw,file=build/arm64/fs.img,if=none,id=fs0,snapshot=on \
 	-device virtio-blk-device,drive=fs0"
 
 Q_A64="qemu-system-x86_64 -display none -serial stdio \
@@ -247,6 +251,10 @@ feed_props() {
 	sleep 0.3
 	printf 'read 1000000\r'
 	sleep 0.3
+	printf 'write 70 1122334455667788\r'
+	sleep 0.3
+	printf 'write 1000000 1\r'
+	sleep 0.3
 	printf 'ls\r'
 	sleep 0.3
 	printf 'cat hello.txt\r'
@@ -337,7 +345,11 @@ props() {
 		[ "$(grep -ac 'PYROXENE BIG OK' \
 			"$out/$d.log")" -ge 2 ] || \
 			bad "$d: shell run printed no BIG"
+		[ "$(grep -ac 'PYROXENE DISK ERR' \
+			"$out/$d.log")" = 2 ] || \
+			bad "$d: want exactly 2 DISK ERR (read+write)"
 		chk $d "PYROXENE READ 7478742e746f6f62" \
+			"PYROXENE WRITE OK" \
 			"PYROXENE DISK ERR" \
 			"boot.txt 000000000000000f" \
 			"hello.txt 000000000000001e" \

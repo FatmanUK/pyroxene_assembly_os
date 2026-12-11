@@ -24,11 +24,14 @@ ARM64_UMACH	:= -M virt,acpi=off -cpu cortex-a57 -smp 4
 AMD64_SMP	:= -smp 4
 
 # The virtio-blk data disk, attached to every boot.
+# snapshot=on: the guest can WRITE (M41) — a throwaway
+# overlay keeps the build artifact clean, since the
+# fs.img rule would never rebuild a dirtied image.
 VBLK_amd64	= -drive \
-	format=raw,file=$(B)/amd64/fs.img,if=none,id=fs0 \
+	format=raw,file=$(B)/amd64/fs.img,if=none,id=fs0,snapshot=on \
 	-device virtio-blk-pci,drive=fs0
 VBLK_arm64	= -drive \
-	format=raw,file=$(B)/arm64/fs.img,if=none,id=fs0 \
+	format=raw,file=$(B)/arm64/fs.img,if=none,id=fs0,snapshot=on \
 	-device virtio-blk-device,drive=fs0
 
 OVMF_CODE	:= /usr/share/OVMF/OVMF_CODE_4M.fd
@@ -180,6 +183,7 @@ $(B)/%/fs.img: $(addprefix fs/,$(FSFILES)) \
 		--numeric-owner --mtime=@0 \
 		-cf $@ -C fs $(FSFILES) \
 		-C $(CURDIR)/$(@D) $(UPROGS)
+	truncate -s 61440 $@
 
 # ---------------- run / test ------------------------------
 
