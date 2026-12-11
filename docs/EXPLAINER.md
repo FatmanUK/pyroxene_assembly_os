@@ -8,6 +8,11 @@ with this tree. For the decisions behind the shapes, see
 
 ## The shape of the whole
 
+**TL;DR:** One OS, two CPU families, zero C. Each
+architecture has a matching set of files doing the same
+jobs, and every feature must prove it works on every
+boot by printing a line a test script checks for.
+
 Pyroxene is a bare-metal OS written entirely in assembly
 for two architectures, amd64 and arm64, from one source
 tree. Every file is GAS syntax (AT&T dialect on amd64),
@@ -42,6 +47,11 @@ scheduler + SMP -> storage -> filesystem + RTC checks ->
 user-task proofs (isolation, reap, IPC, exec) -> shell.
 
 ## Build system
+
+**TL;DR:** One Makefile assembles and links everything
+for both architectures and packs the test disk; the five
+small linker scripts decide where each piece of code
+sits in memory.
 
 ### Makefile
 
@@ -87,6 +97,11 @@ whitespace in its value.
   blob, then objcopy'd flat.
 
 ## Boot paths
+
+**TL;DR:** How the machine gets from power-on to the
+kernel's first instruction — three routes (legacy BIOS,
+UEFI firmware, and the ARM Linux-style loader) that all
+converge on the same entry state.
 
 ### arch/amd64/boot.s — BIOS boot sector
 
@@ -156,6 +171,11 @@ page policy is per-CPU state).
 
 ## Kernel entry and the main thread
 
+**TL;DR:** The kernel's "main()": bring each subsystem
+up in order, run the self-tests, then become the shell.
+This one thread is also the only one allowed to use the
+disk and the page allocator, which keeps both lock-free.
+
 ### arch/amd64/kernel.s, arch/arm64/kernel.s
 
 The kernel entries are deliberately thin: set a stack,
@@ -174,6 +194,10 @@ first, needs an early `.bss` stack before any nested
 console's base address comes from the device tree.
 
 ## Console
+
+**TL;DR:** Everything the OS prints or types goes
+through a serial port. Output is polled; input arrives
+by interrupt into a small ring buffer.
 
 ### arch/amd64/console.s, arch/arm64/console.s
 
@@ -198,6 +222,11 @@ ring drops bytes); con_getc prints the one-shot
 both produce and consume.
 
 ## Memory discovery
+
+**TL;DR:** Ask the firmware what RAM and hardware exist:
+the BIOS/UEFI memory map on amd64 (plus ACPI tables for
+CPUs and a PCI scan for the disk), the device tree on
+arm64. Sane QEMU defaults survive any failure.
 
 ### arch/amd64/mem.s
 
@@ -262,6 +291,10 @@ base in `blk_io` (0 = no disk).
 
 ## Exceptions
 
+**TL;DR:** What happens when the CPU faults: a kernel
+fault prints a register dump and stops; a user-program
+fault is caught and kills only that program.
+
 ### arch/amd64/trap.s
 
 32 ISR stubs normalise every exception to a uniform
@@ -287,6 +320,10 @@ EL0 is a contained user fault; every other entry funnels
 to trap_common's ESR/ELR dump-and-park.
 
 ## Interrupts and time
+
+**TL;DR:** A 100 Hz timer interrupt drives the scheduler
+on every CPU, serial input arrives by interrupt, and the
+battery-backed clock chip supplies the calendar date.
 
 ### arch/amd64/irq.s
 
@@ -339,6 +376,11 @@ Both print `PYROXENE DATE YYYY-MM-DD HH:MM:SS` at boot
 pins QEMU's `-rtc base` and asserts the exact date.
 
 ## Virtual memory
+
+**TL;DR:** Page tables. The kernel maps all of RAM
+one-to-one for itself; each user task gets its own
+private map containing only its own pages, so tasks
+cannot see the kernel or each other.
 
 ### arch/amd64/vm.s
 
@@ -397,6 +439,10 @@ are 12-bit, so GiB-stepped cursors ride a register.
 
 ## Physical memory
 
+**TL;DR:** A bitmap that hands out and takes back 4 KiB
+pages of RAM, with a used-page counter that doubles as
+the proof that task teardown leaks nothing.
+
 ### arch/amd64/pmm.s, arch/arm64/pmm.s
 
 A bitmap page allocator over the discovered region: the
@@ -413,6 +459,11 @@ or REAP/EXIT report nothing. pmm pages are NOT zeroed
 on alloc; every consumer zeroes what it needs.
 
 ## User mode and syscalls
+
+**TL;DR:** How unprivileged code runs and asks the
+kernel for things: seven numbered system calls, two
+entry mechanisms on amd64, and a containment path so a
+faulting or exiting user task dies cleanly.
 
 ### arch/amd64/user.s
 
@@ -454,6 +505,11 @@ ZOMBIE-then-resume shape, and SP_EL0/SP_EL1 living in
 the saved frame rather than a TSS.
 
 ## Scheduler, tasks, IPC
+
+**TL;DR:** Seven task slots, round-robin, preemptive, on
+all CPUs at once. Tasks can sleep, exchange one-word
+messages, exit, and be fully torn down afterwards with
+every page accounted for.
 
 ### arch/amd64/sched.s, arch/arm64/sched.s
 
@@ -502,6 +558,10 @@ output + big.bin's page-2 print, each reaped clean).
 
 ## SMP bring-up
 
+**TL;DR:** Waking the other CPU cores and getting each
+one into the shared scheduler — a real-mode trampoline
+on amd64, a firmware call (PSCI) on arm64.
+
 ### arch/amd64/smp.s
 
 Copies the trampoline below 1 MiB, then wakes each
@@ -524,6 +584,10 @@ trap_init+irq_init (GICC and the PPI enable bits are
 banked per CPU), and idle in wfi.
 
 ## Storage
+
+**TL;DR:** A virtual disk (virtio) read one 512-byte
+sector at a time, with a tar archive on it serving as a
+read-only filesystem.
 
 ### arch/amd64/blk.s, arch/arm64/blk.s
 
@@ -568,6 +632,11 @@ main thread only, by the blk + pmm contracts.
 
 ## Shell
 
+**TL;DR:** A command prompt over serial for poking at
+the machine: inspect memory, read sectors, list and show
+files, start, kill and run programs. It is also how the
+test harness drives the system.
+
 ### arch/amd64/shell.s, arch/arm64/shell.s
 
 A serial monitor on the IRQ-fed RX ring: polled
@@ -593,6 +662,10 @@ on the BSP main thread, so all of this keeps the
 single-caller contracts.
 
 ## User programs (the disk binaries)
+
+**TL;DR:** Four tiny programs that live on the disk, not
+in the kernel. Each exists to prove one loader feature;
+one is deliberately too big so refusal can be tested.
 
 ### arch/*/probe.s, hello.s, big.s (+ fat.bin)
 
@@ -620,6 +693,10 @@ page boundaries: VAs are contiguous at UBASE even where
 the physical frames are not.
 
 ## Test harness
+
+**TL;DR:** Two scripts that boot the OS in QEMU and fail
+loudly unless every feature prints its proof line — the
+project's substitute for unit tests.
 
 ### scripts/smoke.sh
 
@@ -661,3 +738,104 @@ The two seed files for fs.img: `boot.txt`, whose content
 is the "PYROXENE FS OK" proof line (cat'ed at boot by
 fs_check), and `hello.txt`, a second file so ls/cat have
 a non-proof target.
+
+## Glossary
+
+- **ASID** — Address Space ID: a tag arm64 attaches to
+  TLB entries so each task's translations coexist and no
+  flush is needed on a task switch.
+- **Blob page** — the single shared read-only page
+  holding the built-in demo task loops; every built-in
+  task maps the same one, so it is never freed.
+- **.bss** — the section for zero-initialised data. It
+  occupies no bytes in a flat binary image, so anything
+  in it must be zeroed at runtime before use.
+- **BSP / AP** — Bootstrap Processor (the CPU the
+  firmware starts) and Application Processors (the rest,
+  woken later by the BSP).
+- **DTB / FDT** — Device Tree Blob / Flattened Device
+  Tree: the data structure ARM firmware passes to the
+  kernel describing the hardware (device addresses,
+  interrupt numbers, CPUs). arm64's substitute for
+  ACPI and PCI discovery.
+- **E820** — the BIOS call (and resulting table) listing
+  which physical address ranges are usable RAM; the UEFI
+  path translates its own map into the same format.
+- **EL0 / EL1** — ARM exception levels: EL0 is
+  unprivileged user mode, EL1 is the kernel. The x86
+  equivalents are ring 3 and ring 0.
+- **ESR / ELR** — arm64's fault registers: Exception
+  Syndrome (what happened) and Exception Link (where).
+- **Flat binary** — a program reduced to raw bytes by
+  llvm-objcopy, no ELF headers; it is loaded by copying
+  it to its address and jumping there.
+- **GDT / IDT / TSS** — x86 tables: segment descriptors,
+  interrupt vectors, and per-CPU task state (which holds
+  the kernel stack pointer used on ring 3 -> 0 entry).
+- **GIC (GICD/GICC/GICR)** — ARM's Generic Interrupt
+  Controller: the Distributor routes interrupts, the CPU
+  interface acknowledges them, the per-CPU
+  Redistributor is v3's extra layer.
+- **Global page** — an amd64 TLB entry marked to survive
+  task switches (CR4.PGE); only kernel mappings may ever
+  be global here, by hard rule.
+- **Identity map** — page tables where virtual address
+  equals physical address; the kernel's view of RAM.
+- **IPI** — Inter-Processor Interrupt: one CPU
+  interrupting another (used here for TLB shootdown).
+- **ISR** — Interrupt Service Routine: the code that
+  runs when an interrupt fires.
+- **LAPIC / PIC** — x86 interrupt controllers: the
+  per-CPU Local APIC (modern; contains the timer) and
+  the legacy 8259 PIC pair (kept masked, except one
+  wire borrowed for serial input).
+- **MMIO** — memory-mapped I/O: device registers
+  accessed as memory addresses (and never cached).
+- **OVMF / AAVMF** — the open-source UEFI firmware
+  images QEMU uses for x86 and ARM respectively.
+- **PA / VA** — physical address / virtual address.
+- **PC-relative** — code that addresses its own data
+  relative to the program counter, so it runs correctly
+  wherever it is loaded.
+- **PMM** — physical memory manager: the bitmap page
+  allocator in pmm.s.
+- **Proof line** — a "PYROXENE <X> OK" string printed
+  only when feature X demonstrably worked during this
+  boot; the harness asserts every one.
+- **PSCI** — ARM's standard firmware interface for CPU
+  power control; CPU_ON is how secondary cores start.
+- **QEMU / TCG** — the machine emulator the OS is
+  developed against, and its software-emulation mode —
+  more forgiving than real hardware, hence the recurring
+  "real hardware will not" notes.
+- **Reap** — tearing down a dead task: freeing its page
+  tables, stacks and code pages and checking that the
+  allocator's used count returns to its baseline.
+- **Ring 0 / ring 3** — x86 privilege levels: kernel and
+  user (see EL0/EL1 for the ARM names).
+- **SPSC ring** — single-producer single-consumer ring
+  buffer: safe with exactly one writer and one reader
+  and no lock.
+- **Spinlock** — a lock acquired by retrying an atomic
+  operation in a loop; here only ever taken with
+  interrupts off, to make deadlock impossible.
+- **Syscall gate vs fast path** — the two amd64 syscall
+  entries: the int 0x30 gate (slower, switches to the
+  kernel stack, safe for everything) and syscall/sysret
+  (faster, stays on the user stack — only the simple
+  calls are allowed to use it).
+- **TLB** — Translation Lookaside Buffer: the CPU's
+  cache of page-table lookups. Entries left over from a
+  dead task must be flushed (by IPI shootdown on amd64,
+  by ASID invalidate on arm64).
+- **UEFI / PE** — modern firmware and the
+  Windows-derived executable format it boots.
+- **ustar** — the POSIX tar archive format: one 512-byte
+  header block per file, data in the following blocks.
+  Used here as the (read-only) filesystem.
+- **virtio / virtqueue** — the paravirtual device
+  standard QEMU exposes, and its shared-memory
+  descriptor ring through which requests are posted.
+- **Zombie** — a task that has died but whose resources
+  are not yet reaped; its slot is held until the reaper
+  runs.
