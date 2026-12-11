@@ -65,8 +65,12 @@ check() {
 	fi
 }
 
-# the virtio disk's exact capacity, computed per image
+# the virtio disk's exact capacity, computed per image;
+# the m= marker proves the MODERN transport ran (M45 —
+# amd64 now; arm64 keeps the legacy line until M46)
 blk() { printf 'PYROXENE BLK %016x' \
+	$(( $(stat -c %s "$1") / 512 )); }
+blkm() { printf 'PYROXENE BLK m=%016x' \
 	$(( $(stat -c %s "$1") / 512 )); }
 # snapshot=on: the guest writes (M41); boots must never
 # dirty the build artifact
@@ -79,7 +83,7 @@ MP4=("PYROXENE SMP x4 OK" "PYROXENE MP x4 OK")
 # amd64 asserts the reaper's shootdown full ack alongside
 # the PGE line.
 AMD=("PYROXENE TLB PGE OK" "PYROXENE SHOOT OK" \
-	"PYROXENE CPUS 4" "$(blk build/amd64/fs.img)")
+	"PYROXENE CPUS 4" "$(blkm build/amd64/fs.img)")
 # arm64 asserts the DTB discovery with QEMU virt's exact
 # values alongside the ASID line.
 A64=("PYROXENE TLB ASID OK" "PYROXENE CPUS 4" \

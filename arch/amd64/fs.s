@@ -292,7 +292,7 @@ fs_rdin:	// internal: %r13 sectors from %r12 into
 	ret
 
 fs_check:	// boot proof: cat boot.txt — its content
-	movl blk_io(%rip), %eax	// IS the FS OK line
+	movl blk_cmn(%rip), %eax	// IS the FS OK line
 	testl %eax, %eax
 	jz 9f
 	leaq f_boot(%rip), %rsi
@@ -436,7 +436,7 @@ fs_new:		// %rsi name, %rdi content (NOT blk_buf),
 	movq %rsi, %rbp
 	movq %rdi, %r12
 	movq %rdx, %r13
-	movl blk_io(%rip), %eax
+	movl blk_cmn(%rip), %eax
 	testl %eax, %eax
 	jz 8f
 	cmpb $0, (%rbp)		// empty name
@@ -470,7 +470,7 @@ fs_new:		// %rsi name, %rdi content (NOT blk_buf),
 	ret
 
 put_check:	// boot proof: create note.txt, whose
-	movl blk_io(%rip), %eax	// content IS the PUT OK
+	movl blk_cmn(%rip), %eax	// content IS the PUT OK
 	testl %eax, %eax	// line, then cat it. A
 	jz 9f			// persisted image already
 	leaq f_note(%rip), %rsi	// has one: skip the write

@@ -319,21 +319,42 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   writing cntp_tval_el0 each tick; never EOI INTID 1023.
   The vector-table IRQ slots (0x080/0x280) branch to
   irq_handler, the rest to trap_common.
-- virtio (M32): QEMU 8.2 exposes the LEGACY interfaces by
-  default — virtio-blk-pci is transitional (BAR0 is the
-  legacy I/O-port register block) and virt's virtio-mmio
-  is Version 1. THE TRAP: the transitional PCI device ID
-  is 0x1000 + virtio-ID - 1, so virtio-blk is 1af4:1001
-  (0x1000 is the NET device — a scan matching 0x1000 finds
-  nothing and fails silently). arm64 probes every
-  "virtio,mmio" DTB node (most are empty: DeviceID 0) for
-  DeviceID 2 inside fdt_early — MMIO reads are safe there
-  (MMU off; GiB 0 is device once it is on). virtio_blk/
-  blk_io of 0 = no disk, blk_init silently skips (ELF
-  debug boots). The fs.img data disk (reproducible ustar,
-  Makefile) is attached to EVERY QEMU invocation (run
-  targets, smoke, prove); it carries no 0x55AA so SeaBIOS/
-  OVMF fall through to the real boot disk.
+- virtio (M32, modern PCI M45): amd64 speaks ONLY the
+  virtio 1.0 capability transport. The scan matches
+  1af4:1001 (transitional — it carries the modern caps
+  too) AND 1af4:1042 (modern-only); a legacy-only device
+  (disable-modern=on: no vendor caps) fails the walk and
+  degrades to the diskless boot. THE TRAPS: (1) pci.s
+  REWRITES BAR4 to the fixed 0xfe000000 with memory
+  decode disabled across the move — OVMF parks the
+  64-bit BAR at 0xc000000000, ABOVE the 64 GiB identity
+  map (SeaBIOS already assigns 0xfe000000; under OVMF
+  32-bit BARs sit at 0x80000000+, so the window is
+  free). vm_init maps it with one LAPIC-style uncached
+  global PDE (GiB-3 pool PD entry 496); the window must
+  never cover 0xf0000000, prove's neg-amd64 #PF address
+  (PD entry 384). (2) The capability walk is bounded
+  (48), takes vendor caps (id 0x09) with cfg_type 1/2/4
+  in BAR 4 only, FIRST of a type wins (transitional
+  lists carry MSI-X and duplicates). (3) le64 device
+  fields (queue desc/driver/device, blk capacity) are
+  accessed as TWO le32 halves — a single 64-bit access
+  works on QEMU and is out of spec. (4) DRIVER_OK is
+  status 0x0f: a plain 7 drops FEATURES_OK. (5) notify =
+  le16 queue index stored to blk_ntf + queue_notify_off
+  * blk_mul; the UC mapping orders it after the WB ring
+  writes (the old OUT-serialises argument is gone). The
+  proof line is "PYROXENE BLK m=" — the marker asserts
+  WHICH transport ran (GIC r=/c= precedent). arm64 (M32)
+  probes every "virtio,mmio" DTB node (most are empty:
+  DeviceID 0) for DeviceID 2 inside fdt_early — MMIO
+  reads are safe there (MMU off; GiB 0 is device once it
+  is on). virtio_blk/blk_cmn of 0 = no disk, blk_init
+  silently skips (ELF debug boots). The fs.img data disk
+  (reproducible ustar, Makefile) is attached to EVERY
+  QEMU invocation (run targets, smoke, prove); it
+  carries no 0x55AA so SeaBIOS/OVMF fall through to the
+  real boot disk.
 - virtio queue (M33, writes M41): ONE legacy split
   virtqueue, polled, single caller (BSP main thread), one
   request in flight; blk_read/blk_write -> the same
@@ -350,12 +371,13 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   wblk_check roundtrips a pattern through the LAST sector
   (scratch, outside the archive) -> WBLK OK every boot.
   bfill/bcmp (blk.s) fill/compare blk_buf against a
-  pattern qword — shared with shell `write`. The ring lives in .bss (12 KiB, sized
-  for queue 256: legacy PCI cannot SHRINK the device's
-  size, only mmio's QueueNum can) — remember .bss is not
-  zeroed at load: avail/used idx are zeroed by blk_q
-  before DRIVER_OK. amd64 needs no barriers (TSO + OUT
-  serialises); arm64 blk_cl dc-civac's every ring/buffer
+  pattern qword — shared with shell `write`. The ring
+  lives in .bss (12 KiB, sized for queue 256; the modern
+  PCI transport CAN shrink the device's size, and blk_q
+  clamps to 256) — remember .bss is not zeroed at load:
+  avail/used idx are zeroed by blk_q before DRIVER_OK.
+  amd64 needs no barriers (TSO + the UC-mapped notify
+  store); arm64 blk_cl dc-civac's every ring/buffer
   line around each request AND inside the used.idx poll
   loop — coherent on QEMU TCG, required for real DMA.
 - Makefile trap: an inline comment after a variable value

@@ -182,13 +182,17 @@ MP2=("PYROXENE CPUS 2" "PYROXENE SMP x2 OK" \
 	"PYROXENE MP x2 OK")
 MP1=("PYROXENE CPUS 1" "PYROXENE SMP x1 OK" \
 	"PYROXENE MP x1 OK")
-# the virtio disk's exact capacity, computed per image
+# the virtio disk's exact capacity, computed per image;
+# the m= marker proves the MODERN transport ran (M45 —
+# amd64 now; arm64 keeps the legacy line until M46)
 blkline() { printf 'PYROXENE BLK %016x' \
+	$(( $(stat -c %s "$1") / 512 )); }
+blkmline() { printf 'PYROXENE BLK m=%016x' \
 	$(( $(stat -c %s "$1") / 512 )); }
 # amd64 asserts the reaper's shootdown full ack alongside
 # the PGE line.
 AMD=("PYROXENE TLB PGE OK" "PYROXENE SHOOT OK" \
-	"$(blkline build/amd64/fs.img)")
+	"$(blkmline build/amd64/fs.img)")
 # arm64 asserts the DTB discovery with QEMU virt's exact
 # values alongside the ASID line.
 A64=("PYROXENE TLB ASID OK" \
@@ -232,6 +236,26 @@ matrix() {
 	chk amd64-6G "${BASE[@]}" "${MP4[@]}" "${AMD[@]}"
 	run arm64-6G feed_trap $Q_ARM -smp 4 -m 6G
 	chk arm64-6G "${BASE[@]}" "${MP4[@]}" "${A64[@]}"
+	# modern-ONLY device (1af4:1042, no legacy BAR0):
+	# proves the 1042 match and, under OVMF, that the
+	# BAR4 rewrite does real work (firmware parks the
+	# BAR at 0xc000000000, above the identity map)
+	V_AMDM="-drive format=raw,file=build/amd64/fs.img,if=none,id=fs0,snapshot=on \
+		-device virtio-blk-pci,disable-legacy=on,drive=fs0"
+	run amd64-mod feed_trap qemu-system-x86_64 \
+		-display none -serial stdio -no-reboot \
+		-drive format=raw,file=build/amd64/os.img \
+		$V_AMDM -smp 4
+	chk amd64-mod "${BASE[@]}" "${MP4[@]}" "${AMD[@]}"
+	run uefi-amd64-mod feed_trap qemu-system-x86_64 \
+		-display none -serial stdio -no-reboot \
+		-drive \
+		if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+		-drive if=pflash,format=raw,file=build/amd64/OVMF_VARS.fd \
+		-drive format=raw,file=fat:rw:build/amd64/esp \
+		$V_AMDM -smp 4
+	chk uefi-amd64-mod "${BASE[@]}" "${MP4[@]}" \
+		"${AMD[@]}"
 	run uefi-amd64-6G feed_trap $Q_UA64 -smp 4 -m 6G
 	chk uefi-amd64-6G "${BASE[@]}" "${MP4[@]}" "${AMD[@]}"
 }

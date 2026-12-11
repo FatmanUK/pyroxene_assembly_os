@@ -415,6 +415,43 @@ this way. Append to it whenever a new decision is made.
   guards has never been seen to fail, and os.img's
   truncate makes an overrun silent. Each bound was
   tightened to FAIL once before being trusted.
+- **Replace legacy, no dual path** (M45, amd64): the
+  transitional device carries the modern capability
+  registers too (verified: BAR4 present on 1af4:1001),
+  so one modern driver covers every attach while a dual
+  path would double the transport code inside a 16 KiB
+  image. Legacy-only devices (QEMU disable-modern=on)
+  degrade to the diskless boot — tested, not gated.
+- **pci.s rewrites BAR4 to a fixed 0xfe000000** (M45):
+  OVMF parks the 64-bit BAR at 0xc000000000, above the
+  64 GiB identity map; mapping that high address would
+  need a second PML4 entry for one device. Owning the
+  placement makes the driver firmware-independent.
+  Collision argument: SeaBIOS already assigns exactly
+  0xfe000000; under OVMF every 32-bit BAR sits at
+  0x80000000+; of our own mappings only the LAPIC
+  (0xfee00000) and IOAPIC (0xfec00000) live nearby,
+  both outside the 2 MiB window. Decode is disabled
+  across the move. The window must never cover
+  0xf0000000 (prove's neg-amd64 #PF address).
+- **The contiguous ring layout survives the transport
+  swap** (M45): modern takes desc/driver/device as three
+  separate addresses, so the legacy-shaped layout that
+  blk_q already computes is simply programmed field by
+  field — zero ring-code churn, and the le64 fields are
+  written as two le32 halves (spec; a movq works on QEMU
+  and is a latent hardware bug).
+- **VERSION_1 negotiation is mandatory and verified**
+  (M45): blk_feat requires feature bit 32, acks exactly
+  that, then re-reads status to confirm FEATURES_OK
+  stuck — turning any negotiation bug into a loud
+  diskless boot instead of a hang.
+- **The BLK line carries a transport marker** (M45):
+  "PYROXENE BLK m=" — the GIC r=/c= precedent; smoke
+  and prove assert WHICH transport ran on every boot,
+  and prove adds modern-only (disable-legacy=on) boots
+  under both firmwares, so the 1042 match and the BAR
+  rewrite are each proven, not assumed.
 - **One DATE line format on both arches** ("PYROXENE
   DATE YYYY-MM-DD HH:MM:SS", digits written over a
   preset template): rtc_check prints it at boot (smoke

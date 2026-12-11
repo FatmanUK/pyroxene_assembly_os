@@ -100,11 +100,15 @@ the smoke test on every run:
   every -smp count and secondaries take their own timers
   and schedule.
 - **Storage**: a virtio-blk data disk rides on every boot
-  and is discovered at runtime — a PCI bus-0 scan for the
-  transitional device on amd64, a probe of the DTB's
-  `virtio,mmio` transports on arm64 — and its capacity is
-  printed and asserted (`BLK <sectors>`). Sectors are
-  read and written through a polled legacy virtqueue
+  and is discovered at runtime — a PCI bus-0 scan on
+  amd64 (transitional or modern-only device; the driver
+  speaks the virtio 1.0 capability transport and pins
+  the register BAR itself, since UEFI firmware parks it
+  above the identity map), a probe of the DTB's
+  `virtio,mmio` transports on arm64 — and its capacity
+  is printed and asserted with a transport marker
+  (`BLK m=<sectors>` on amd64). Sectors are read and
+  written through a polled split virtqueue
   (`DISK OK` proves sector 0 parses as the disk's ustar
   header; `WBLK OK` proves a write roundtrips through
   the last sector on every boot; the shell's

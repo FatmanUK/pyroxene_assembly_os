@@ -8,19 +8,39 @@ real hardware via IP-KVM.
 
 Modern-virtio track IN PROGRESS (approved 2026-12-11,
 live plan `~/.claude/plans/pyroxene.md`): M44 harness
-hardening — prove's static group now enforces the amd64
-budgets (kernel.bin <= 16384, _end < 0x80000) that
-os.img's truncate previously made silent (landed). Next:
-M45 amd64 modern virtio-PCI (capability transport, fixed
-BAR4 rewrite — OVMF parks it at 0xc000000000, above the
-identity map), M46 arm64 virtio-mmio v2 (force-legacy=
-false in every attach string; v1 devices degrade to the
-diskless boot, counted as a negative).
+budget guards, M45 amd64 modern virtio-PCI (capability
+transport, fixed BAR4 rewrite, "BLK m=" marker,
+modern-only prove boots) — landed. Next: M46 arm64
+virtio-mmio v2 (force-legacy=false in every attach
+string; v1 devices degrade to the diskless boot, counted
+as a negative; helper unification in smoke/prove).
 
 ## 2. State of Play
 
 Scaffold landed and smoke-tested (2026-12-07):
 
+- Milestone 45 (2026-12-11): amd64 speaks modern virtio.
+  pci.s scans for 1af4:1001 OR 1af4:1042, REWRITES BAR4
+  to the fixed 0xfe000000 with memory decode disabled
+  across the move (OVMF parks the 64-bit BAR at
+  0xc000000000, above the identity map; SeaBIOS already
+  uses 0xfe000000), then walks the capability list
+  (vendor id 0x09, bounded, BAR 4 only, first-of-type
+  wins) into blk_cmn/blk_ntf/blk_dev + blk_mul. vm_init
+  maps the window with a second LAPIC-style uncached
+  global PDE (GiB-3 PD entry 496; never covering
+  0xf0000000, the neg-amd64 #PF address). blk.s drives
+  the common cfg: VERSION_1 required and acked
+  (blk_feat, FEATURES_OK readback), queue addresses as
+  three le64s written in le32 halves over the SAME
+  contiguous ring, queue_enable, status 0x0f; notify is
+  a le16 store to blk_ntf + queue_notify_off * blk_mul
+  (UC-ordered). Every I/O-port access in blk.s died;
+  blk_io became blk_cmn (fs.s sentinel included). Proof:
+  "PYROXENE BLK m=" on every amd64 boot; prove adds
+  modern-only (disable-legacy=on) boots under BOTH
+  firmwares — PASS 32 -> 34. kernel.bin 13376 -> 13840
+  of 16384 (the M44 guard watching).
 - Milestone 44 (2026-12-11): the harness guards the
   budgets. prove's static group asserts kernel.bin <=
   16384 (os.img's `truncate -s 16896` silently CUTS an
@@ -559,6 +579,12 @@ Scaffold landed and smoke-tested (2026-12-07):
 - Type-parameterized virtqueue request (T_IN/T_OUT, d1
   flag flip) + pattern roundtrip: `blk_desc`/`blk_rw`/
   `wblk_check` in `arch/<arch>/blk.s`.
+- virtio-PCI capability walk + fixed BAR4 rewrite with
+  decode disabled: `pci_caps`/`pci_cap1`/`pci_bar4` in
+  `arch/amd64/pci.s`; the modern common-cfg bring-up
+  (VERSION_1 + FEATURES_OK readback, le32-half address
+  programming): `blk_feat`/`blk_q`/`blk_qa`/`blk_qn` in
+  `arch/amd64/blk.s`.
 - ustar header writer (field map, octal fields, the
   "%06o\0 " checksum over a spaces-filled field) and the
   end-aware append walk: `fs_mkhdr`/`fs_sum`/`fs_oct`/
@@ -566,6 +592,19 @@ Scaffold landed and smoke-tested (2026-12-07):
   verifies what it writes.
 
 ## 5. Tested & Passing Status Confirmation
+
+`./scripts/smoke.sh` and `./scripts/prove.sh` on
+2026-12-11 (milestone 45): all four smoke boots assert
+"PYROXENE BLK m=0000000000000078" — the modern-transport
+marker — plus the full feature list; prove exits 0 with
+34 PASS lines: the matrix grew amd64-mod and
+uefi-amd64-mod, modern-ONLY devices (disable-legacy=on,
+1af4:1042) under SeaBIOS and OVMF, the latter proving
+the BAR4 rewrite relocates OVMF's 0xc000000000
+placement into the mapped window. A legacy-only device
+(disable-modern=on) was hand-verified to degrade to a
+clean diskless boot. kernel.bin 13840 of 16384, _end
+0x53280 — both under the M44 guards. Prior record:
 
 `./scripts/smoke.sh` and `./scripts/prove.sh` on
 2026-12-11 (milestone 44): prove exits 0 with 32 PASS

@@ -1,22 +1,27 @@
-// Pyroxene amd64 virtio-blk: legacy PCI transport over
-// BAR0's I/O ports (QEMU's virtio-blk-pci is transitional,
-// so the legacy interface is always there). pci.s leaves
-// the port base in blk_io; 0 = no device. Legacy BAR0
-// layout: 0x00 host features, 0x04 guest features, 0x08
-// queue PFN, 0x0c queue size, 0x0e queue sel, 0x10 notify,
-// 0x12 status, 0x13 ISR, 0x14 device config — for blk the
-// config starts with the u64 capacity in sectors.
-// M33: one legacy split virtqueue in .bss (sized for a
-// queue of <=256 — QEMU's default is 256 and legacy PCI
-// cannot shrink it), polled: blk_read/blk_write (M41)
-// post the same 3-descriptor chain (header / 512-byte
-// data / status; a write flips the header type to T_OUT
-// and drops d1's WRITE flag — the device READS the data
-// of a write) and wait on used.idx with a tick bound.
-// Single caller (BSP main thread: boot checks, shell) —
-// no locking, one request in flight. x86 stores are
-// ordered and OUT serialises, so no barriers are needed
-// before the notify.
+// Pyroxene amd64 virtio-blk: modern (virtio 1.0) PCI
+// transport (M45) over the BAR4 window pci.s pins at
+// 0xfe000000 — blk_cmn/blk_ntf/blk_dev hold the common,
+// notify and device-config structures; blk_cmn 0 = no
+// device. Common cfg fields used (le64s accessed as TWO
+// le32 halves — spec, not convenience): feature selects
+// 0x00/0x08, features 0x04/0x0c, status byte 0x14, queue
+// select 0x16, size 0x18, enable 0x1c, notify_off 0x1e,
+// desc 0x20, driver 0x28, device 0x30. VERSION_1 (bit 32)
+// is required and acknowledged, then FEATURES_OK (status
+// bit 3) must read back set; DRIVER_OK is written as 0x0f
+// so FEATURES_OK stays up (never plain 7). The notify
+// address is blk_ntf + queue_notify_off * blk_mul.
+// M33: one split virtqueue in .bss (clamped to 256 —
+// modern CAN shrink the device's size), polled:
+// blk_read/blk_write (M41) post the same 3-descriptor
+// chain (header / 512-byte data / status; a write flips
+// the header type to T_OUT and drops d1's WRITE flag —
+// the device READS the data of a write) and wait on
+// used.idx with a tick bound. Single caller (BSP main
+// thread: boot checks, shell) — no locking, one request
+// in flight. x86 stores are ordered and the notify is an
+// UC-mapped store (PCD|PWT), which cannot pass earlier
+// WB stores, so no barriers are needed before it.
 
 	.code64
 	.section .text
@@ -27,26 +32,19 @@
 blk_init:
 	pushq %rbp
 	call pci_init
-	movl blk_io(%rip), %edx
+	movl blk_cmn(%rip), %edx
 	testl %edx, %edx
 	jz 9f
-	addw $0x12, %dx		// status: reset first
-	xorl %eax, %eax
-	outb %al, %dx
-	movb $1, %al		// ACKNOWLEDGE
-	outb %al, %dx
-	movb $3, %al		// + DRIVER
-	outb %al, %dx
-	movl blk_io(%rip), %edx
-	addw $4, %dx		// guest features: none
-	xorl %eax, %eax
-	outl %eax, %dx
-	movl blk_io(%rip), %edx
-	addw $0x14, %dx		// capacity, two LE halves
-	inl %dx, %eax
-	movl %eax, %ebp
-	addw $4, %dx
-	inl %dx, %eax
+	movb $0, 0x14(%rdx)	// status: reset (QEMU
+	movb $1, 0x14(%rdx)	// completes it in the
+	movb $3, 0x14(%rdx)	// write), ACK, + DRIVER
+	call blk_feat
+	testl %eax, %eax
+	jnz 8f
+	movl blk_dev(%rip), %edx
+	movl (%rdx), %eax	// capacity: a le64 read as
+	movl %eax, %ebp		// two le32 halves
+	movl 4(%rdx), %eax
 	shlq $32, %rax
 	orq %rax, %rbp
 	movq %rbp, blk_cap(%rip)
@@ -60,20 +58,42 @@ blk_init:
 9:
 	popq %rbp
 	ret
+8:
+	movl $0, blk_cmn(%rip)	// no VERSION_1: no disk
+	popq %rbp
+	ret
 
-blk_q:			// queue 0: read its size, lay the
-	movl blk_io(%rip), %edx	// ring out, hand the PFN
-	addw $0x0e, %dx		// over, go DRIVER_OK
+blk_feat:	// -> %eax 0 ok / 1 reject. Require and
+	movl blk_cmn(%rip), %edx	// accept VERSION_1
+	movl $1, 0(%rdx)	// (bit 32), nothing else,
+	movl 4(%rdx), %eax	// then FEATURES_OK must
+	testl $1, %eax		// read back set
+	jz 8f
+	movl $0, 8(%rdx)	// select ALWAYS before the
+	movl $0, 0xc(%rdx)	// feature access
+	movl $1, 8(%rdx)
+	movl $1, 0xc(%rdx)
+	movb $0x0b, 0x14(%rdx)	// ACK|DRIVER|FEATURES_OK
+	movzbl 0x14(%rdx), %eax
+	testl $8, %eax
+	jz 8f
 	xorl %eax, %eax
-	outw %ax, %dx		// queue select 0
-	movl blk_io(%rip), %edx
-	addw $0x0c, %dx
-	inw %dx, %ax		// queue size
-	movzwl %ax, %eax
+	ret
+8:
+	movl $1, %eax
+	ret
+
+blk_q:			// queue 0: clamp its size, lay the
+	movl blk_cmn(%rip), %edx	// ring out, program
+	movw $0, 0x16(%rdx)	// the addresses, enable
+	movzwl 0x18(%rdx), %eax	// queue size
 	testl %eax, %eax
 	jz 8f
-	cmpl $256, %eax		// vq_ring is sized for 256
-	ja 8f
+	cmpl $256, %eax		// vq_ring is sized for 256;
+	jbe 1f			// modern CAN shrink the
+	movl $256, %eax		// device's queue
+	movw %ax, 0x18(%rdx)
+1:
 	movl %eax, %ecx
 	decl %ecx
 	movl %ecx, vq_mask(%rip)
@@ -83,27 +103,47 @@ blk_q:			// queue 0: read its size, lay the
 	movq %rax, vq_avail(%rip)
 	movw $0, (%rax)		// avail.flags/idx: .bss is
 	movw $0, 2(%rax)	// NOT zeroed at load
-	movl vq_mask(%rip), %edx
-	incl %edx
-	leaq 6(%rax,%rdx,2), %rax	// + 6 + 2*size,
+	movl vq_mask(%rip), %esi
+	incl %esi
+	leaq 6(%rax,%rsi,2), %rax	// + 6 + 2*size,
 	addq $4095, %rax		// page-aligned
 	andq $-4096, %rax
 	movq %rax, vq_used(%rip)
 	movw $0, (%rax)		// used.flags/idx
 	movw $0, 2(%rax)
 	movw $0, vq_idx(%rip)
-	leaq vq_ring(%rip), %rax
-	shrq $12, %rax
-	movl blk_io(%rip), %edx
-	addw $8, %dx
-	outl %eax, %dx		// queue PFN
-	movl blk_io(%rip), %edx
-	addw $0x12, %dx
-	movb $7, %al		// + DRIVER_OK
-	outb %al, %dx
-	ret
+	call blk_qa
+	call blk_qn
+	movl blk_cmn(%rip), %edx
+	movw $1, 0x1c(%rdx)	// queue_enable
+	movb $0x0f, 0x14(%rdx)	// + DRIVER_OK: FEATURES_OK
+	ret			// stays set (never plain 7)
 8:
-	movl $0, blk_io(%rip)	// unusable: forget the disk
+	movl $0, blk_cmn(%rip)	// unusable: forget the disk
+	ret
+
+blk_qa:		// desc/driver/device addresses: le64
+	movl blk_cmn(%rip), %edx	// fields as TWO le32
+	leaq vq_ring(%rip), %rax	// halves (spec, not
+	movl %eax, 0x20(%rdx)		// convenience)
+	shrq $32, %rax
+	movl %eax, 0x24(%rdx)
+	movq vq_avail(%rip), %rax
+	movl %eax, 0x28(%rdx)
+	shrq $32, %rax
+	movl %eax, 0x2c(%rdx)
+	movq vq_used(%rip), %rax
+	movl %eax, 0x30(%rdx)
+	shrq $32, %rax
+	movl %eax, 0x34(%rdx)
+	ret
+
+blk_qn:		// notify address for queue 0
+	movl blk_cmn(%rip), %edx
+	movzwl 0x1e(%rdx), %eax	// queue_notify_off
+	imull blk_mul(%rip), %eax
+	addl blk_ntf(%rip), %eax
+	movl %eax, blk_nta(%rip)
 	ret
 
 blk_desc:	// %rdi sector, %esi type (0 T_IN / 1
@@ -143,7 +183,7 @@ blk_write:		// %rdi sector -> %rax 0 ok / else
 	jmp blk_rw
 
 blk_rw:			// %rdi sector, %esi type
-	movl blk_io(%rip), %edx
+	movl blk_cmn(%rip), %edx
 	testl %edx, %edx
 	jnz 1f
 	movl $1, %eax
@@ -158,10 +198,10 @@ blk_rw:			// %rdi sector, %esi type
 	incl %eax
 	movw %ax, vq_idx(%rip)
 	movw %ax, 2(%rcx)	// publish avail.idx
-	movl blk_io(%rip), %edx
-	addw $0x10, %dx
-	xorl %eax, %eax
-	outw %ax, %dx		// notify queue 0
+	movl blk_nta(%rip), %edx
+	movw $0, (%rdx)		// notify: queue index 0 (an
+				// UC store — ordered after
+				// the WB ring writes)
 	movl ticks(%rip), %esi
 	addl $300, %esi		// ~3 s bound
 2:
@@ -201,9 +241,9 @@ bcmp:		// %rax qword -> %eax 1 if blk_buf is
 
 wblk_check:	// the proof: a pattern written to the
 	pushq %rbp	// LAST sector reads back equal.
-	movl blk_io(%rip), %edx	// That sector is scratch,
-	testl %edx, %edx	// outside the archive.
-	jz 9f
+	movl blk_cmn(%rip), %edx	// That sector is
+	testl %edx, %edx	// scratch, outside the
+	jz 9f			// archive.
 	movabsq $0xb10cda7ab10cda7a, %rax
 	call bfill
 	movq blk_cap(%rip), %rbp
@@ -229,7 +269,7 @@ wblk_check:	// the proof: a pattern written to the
 	ret
 
 blk_check:	// the proof: sector 0 is a ustar header
-	movl blk_io(%rip), %edx
+	movl blk_cmn(%rip), %edx
 	testl %edx, %edx
 	jz 9f
 	xorl %edi, %edi
@@ -246,7 +286,7 @@ blk_check:	// the proof: sector 0 is a ustar header
 	ret
 
 	.section .rodata
-s_blk:	.asciz "PYROXENE BLK "
+s_blk:	.asciz "PYROXENE BLK m="
 s_disk:	.asciz "PYROXENE DISK OK\r\n"
 s_wblk:	.asciz "PYROXENE WBLK OK\r\n"
 s_nl:	.asciz "\r\n"
@@ -260,6 +300,8 @@ vq_avail:
 vq_used:
 	.quad 0
 vq_mask:
+	.long 0
+blk_nta:
 	.long 0
 vq_idx:	.word 0
 

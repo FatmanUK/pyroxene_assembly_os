@@ -60,6 +60,13 @@ vm_init:
 	movq %rax, pdpt + 24(%rip)
 	movl $0xfee0019b, %eax	// P|RW|PWT|PCD|PS|G (movl:
 	movq %rax, pds + 3 * 4096 + 503 * 8(%rip) // zero-ext)
+	// virtio BAR4 window at 0xfe000000 (PD entry 496),
+	// same recipe: pci.s REWRITES the BAR here because
+	// OVMF parks it above the identity map. The window
+	// must never cover 0xf0000000 — prove's neg-amd64
+	// #PF address (PD entry 384) stays unmapped.
+	movl $0xfe00019b, %eax
+	movq %rax, pds + 3 * 4096 + 496 * 8(%rip)
 	movq %cr4, %rax
 	orq $0x80, %rax		// CR4.PGE: kernel pages
 	movq %rax, %cr4		// survive task switches

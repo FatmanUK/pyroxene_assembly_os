@@ -24,19 +24,21 @@ context.
 ## State at last update
 
 - Modern-virtio track in progress (approved 2026-12-11;
-  live plan `~/.claude/plans/pyroxene.md`): M44 (the
-  commit carrying this update) — harness hardening:
-  prove's static group enforces kernel.bin <= 16384 and
-  amd64 _end < 0x80000 (previously silent overruns).
-  Next: M45 amd64 modern virtio-PCI (capability walk,
-  fixed BAR4 rewrite to 0xfe000000 — OVMF parks the BAR
-  at 0xc000000000, above the identity map), M46 arm64
-  virtio-mmio v2 — full design in the plan file.
+  live plan `~/.claude/plans/pyroxene.md`): M44
+  `fef5a7b` — prove enforces kernel.bin <= 16384 and
+  amd64 _end < 0x80000. M45 (the commit carrying this
+  update) — amd64 modern virtio-PCI: capability walk,
+  fixed BAR4 rewrite to 0xfe000000 (OVMF parks it at
+  0xc000000000, above the identity map), VERSION_1 +
+  FEATURES_OK, "BLK m=" marker, modern-only prove boots
+  under both firmwares. Next: M46 arm64 virtio-mmio v2
+  (force-legacy=false inside all four attach strings;
+  v1 → diskless negative) — design in the plan file.
 - Gate at this commit: smoke 4/4 boots, prove exit 0
-  with 32 PASS lines; amd64 _end 0x53280 (< 0x80000),
-  kernel.bin 13376 (< 16384) — both now enforced.
+  with 34 PASS lines; kernel.bin 13840 (< 16384), _end
+  0x53280 (< 0x80000).
 - Earlier: disk-writes M41 `036eb63`, M42 `0ae66a3`,
-  M43 `f4386a7` (all pushed).
+  M43 `f4386a7` (all pushed; M44 onward not pushed).
 - Earlier tracks: exec M38 `622b5c3`, M39 `06f4f8a`,
   M40 `4bc69d3` (+ docs `12bc137`, `92d59b4`); plumbing
   M35 `816e2ad`, M36 `161b480`, M37 `bad09b7`; storage
