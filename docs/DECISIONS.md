@@ -375,6 +375,29 @@ this way. Append to it whenever a new decision is made.
   sees a short record; headroom for M42's appends. The
   BLK assertions derive from the file size, so smoke and
   prove adjusted themselves.
+- **The file creator is fs_new, not "fs_put"** (M42):
+  fs_put already names the cat printer (M34) — reusing
+  it would shadow a documented contract.
+- **No staging buffer for fs_new** (M42): the walk's
+  reads complete before any header byte is built, then
+  each sector is composed in blk_buf immediately before
+  its blk_write. Strict ordering replaces 512 B of .bss
+  and keeps blk_buf THE one data buffer; the price is
+  the documented "content must not alias blk_buf" rule.
+- **Append-only, duplicates allowed, one data sector**
+  (M42): dedup/replace/multi-sector are new machinery
+  with no proof to buy — fs_find resolves duplicates to
+  the oldest, the capacity reserve bounds growth, and
+  only put_check (the boot proof) dedupes so persisted
+  images stay stable across boots.
+- **Host tar as the checksum oracle** (M42): GNU tar
+  verifies header checksums on -t/-x (exit 2 on a
+  flipped byte — tested empirically before trusting it),
+  so prove's persist group listing AND byte-comparing
+  the guest-written file is an independent
+  implementation reading our writer's output — a
+  stronger proof than our own parser, which skips the
+  checksum.
 - **One DATE line format on both arches** ("PYROXENE
   DATE YYYY-MM-DD HH:MM:SS", digits written over a
   preset template): rtc_check prints it at boot (smoke

@@ -1,22 +1,30 @@
-// Pyroxene amd64 read-only ustar filesystem over blk_read.
-// The data disk is a POSIX ustar archive: 512-byte
-// headers (name asciz at 0, size as octal text at 124,
-// magic "ustar" at 257), the file data in the following
-// 512-byte blocks, the archive ended by a zero block. The
-// walk is sequential — no FAT, no index — and bounded:
-// the zero block, a short read or the device's IOERR past
-// capacity all stop it. Shell commands: ls (name + hex
-// size per line), cat <name> (contents, LF -> CRLF).
-// fs_check is the boot proof: it cats boot.txt, whose
-// content IS the "PYROXENE FS OK" line. fs_load is the
-// program loader: one file into up to 4 fresh pmm pages
-// (plist; zeroed, non-contiguous), the task-owned code
-// pages of an exec'd task, mapped consecutively at
-// UBASE. BSP main thread only (the blk + pmm contracts).
+// Pyroxene amd64 ustar filesystem over blk_read and
+// blk_write. The data disk is a POSIX ustar archive:
+// 512-byte headers (name asciz at 0, size as octal text
+// at 124, checksum at 148, magic "ustar" at 257), the
+// file data in the following 512-byte blocks, the
+// archive ended by a zero block. The walk is sequential
+// — no FAT, no index — and bounded: the zero block, a
+// short read or the device's IOERR past capacity all
+// stop it. Shell commands: ls (name + hex size per
+// line), cat <name> (contents, LF -> CRLF), put <name>
+// (create). fs_check is the boot proof: it cats
+// boot.txt, whose content IS the "PYROXENE FS OK" line;
+// put_check creates note.txt whose content IS the PUT OK
+// line. fs_load is the program loader: one file into up
+// to 4 fresh pmm pages (plist; zeroed, non-contiguous),
+// the task-owned code pages of an exec'd task, mapped
+// consecutively at UBASE. fs_new (M42) appends a file:
+// header with a REAL checksum (host tar verifies it;
+// fs_hdr never does) + one data sector + the two zero
+// end blocks, all staged in blk_buf strictly AFTER the
+// walk's last read — content must NOT alias blk_buf.
+// BSP main thread only (the blk + pmm contracts).
 
 	.code64
 	.section .text
 	.global fs_check, cmd_ls, cmd_cat, fs_load
+	.global fs_new, put_check
 
 fs_hdr:			// %rdi header sector -> %rax 0 a
 	call blk_read	// valid header / 1 end or error
@@ -292,8 +300,199 @@ fs_check:	// boot proof: cat boot.txt — its content
 9:
 	ret
 
+fs_oct:		// %rax val, %rdi dst, %ecx digits:
+	leaq -1(%rdi,%rcx), %rsi	// zero-padded octal
+1:				// text, no terminator
+	movl %eax, %edx
+	andl $7, %edx
+	addl $'0', %edx
+	movb %dl, (%rsi)
+	shrq $3, %rax
+	decq %rsi
+	decl %ecx
+	jnz 1b
+	ret
+
+fs_end:		// -> %rax the append slot (the first
+	pushq %rbp	// end-of-archive sector) or -1:
+	xorl %ebp, %ebp	// error, corrupt, past capacity
+1:
+	movq %rbp, %rdi
+	call fs_hdr
+	testl %eax, %eax
+	jnz 2f
+	call fs_size		// a file: skip its data
+	addq $511, %rax
+	shrq $9, %rax
+	leaq 1(%rbp,%rax), %rbp
+	jmp 1b
+2:
+	movq %rbp, %rdi		// end OR error: re-read to
+	call blk_read		// tell them apart — a bad
+	testl %eax, %eax	// magic mid-archive is
+	jnz 8f			// corrupt, refuse to append
+	cmpb $0, blk_buf(%rip)
+	jne 8f
+	movq %rbp, %rax
+	jmp 9f
+8:
+	movq $-1, %rax
+9:
+	popq %rbp
+	ret
+
+fs_sum:		// internal: the ustar checksum — sum the
+	leaq blk_buf(%rip), %rcx	// header with the
+	movb $' ', %al		// field as 8 spaces, then
+	movl $8, %edx		// "%06o\0 " into it
+1:
+	movb %al, 147(%rcx,%rdx)
+	decl %edx
+	jnz 1b
+	xorl %eax, %eax
+	xorl %edx, %edx
+2:
+	movzbl (%rcx,%rdx), %esi
+	addl %esi, %eax
+	incl %edx
+	cmpl $512, %edx
+	jb 2b
+	leaq blk_buf+148(%rip), %rdi
+	movl $6, %ecx
+	call fs_oct
+	movb $0, blk_buf+154(%rip)
+	movb $' ', blk_buf+155(%rip)
+	ret
+
+fs_mkhdr:	// internal (fs_new's regs): a valid ustar
+	xorl %eax, %eax	// header for the file in blk_buf
+	call bfill
+	leaq blk_buf(%rip), %rdi
+	movq %rbp, %rsi		// the name, NUL or space
+1:				// ended (fs_name's rule)
+	movzbl (%rsi), %eax
+	cmpb $' ', %al
+	je 2f
+	testb %al, %al
+	jz 2f
+	movb %al, (%rdi)
+	incq %rdi
+	incq %rsi
+	jmp 1b
+2:
+	movl $420, %eax		// mode 0644; uid/gid 0
+	leaq blk_buf+100(%rip), %rdi
+	movl $7, %ecx
+	call fs_oct
+	xorl %eax, %eax
+	leaq blk_buf+108(%rip), %rdi
+	movl $7, %ecx
+	call fs_oct
+	xorl %eax, %eax
+	leaq blk_buf+116(%rip), %rdi
+	movl $7, %ecx
+	call fs_oct
+	movq %r13, %rax		// size; mtime 0
+	leaq blk_buf+124(%rip), %rdi
+	movl $11, %ecx
+	call fs_oct
+	xorl %eax, %eax
+	leaq blk_buf+136(%rip), %rdi
+	movl $11, %ecx
+	call fs_oct
+	movb $'0', blk_buf+156(%rip)	// typeflag
+	movl $0x61747375, blk_buf+257(%rip)	// "ustar"
+	movb $'r', blk_buf+261(%rip)	// (+ the NUL bfill
+	movw $0x3030, blk_buf+263(%rip)	// left) and "00"
+	jmp fs_sum		// tail: the checksum
+
+fs_wdat:	// internal (fs_new's regs): the content
+	xorl %eax, %eax	// sector, then the two zero blocks
+	call bfill	// that end the archive -> %eax
+	leaq blk_buf(%rip), %rdi
+	movq %r12, %rsi
+	movq %r13, %rcx
+	rep movsb
+	leaq 1(%r14), %rdi
+	call blk_write
+	testl %eax, %eax
+	jnz 9f
+	xorl %eax, %eax
+	call bfill
+	leaq 2(%r14), %rdi
+	call blk_write
+	testl %eax, %eax
+	jnz 9f
+	leaq 3(%r14), %rdi
+	call blk_write
+9:
+	ret
+
+fs_new:		// %rsi name, %rdi content (NOT blk_buf),
+	pushq %rbp	// %rdx len <= 512: append the file
+	pushq %r12	// to the archive -> %eax 0 ok / 1.
+	pushq %r13	// BSP main thread only.
+	pushq %r14
+	movq %rsi, %rbp
+	movq %rdi, %r12
+	movq %rdx, %r13
+	movl blk_io(%rip), %eax
+	testl %eax, %eax
+	jz 8f
+	cmpb $0, (%rbp)		// empty name
+	jz 8f
+	cmpq $512, %r13		// one data sector max
+	ja 8f
+	call fs_end
+	testq %rax, %rax
+	js 8f
+	movq %rax, %r14		// slot: hdr+data+2 zero
+	addq $4, %rax		// blocks must stay below
+	cmpq blk_cap(%rip), %rax	// the wblk scratch
+	jae 8f			// sector (blk_cap-1)
+	call fs_mkhdr
+	movq %r14, %rdi
+	call blk_write
+	testl %eax, %eax
+	jnz 8f
+	call fs_wdat
+	testl %eax, %eax
+	jnz 8f
+	xorl %eax, %eax
+	jmp 9f
+8:
+	movl $1, %eax
+9:
+	popq %r14
+	popq %r13
+	popq %r12
+	popq %rbp
+	ret
+
+put_check:	// boot proof: create note.txt, whose
+	movl blk_io(%rip), %eax	// content IS the PUT OK
+	testl %eax, %eax	// line, then cat it. A
+	jz 9f			// persisted image already
+	leaq f_note(%rip), %rsi	// has one: skip the write
+	call fs_find		// (idempotent re-boot)
+	testl %eax, %eax
+	jz 1f
+	leaq f_note(%rip), %rsi
+	leaq s_putc(%rip), %rdi
+	movl $16, %edx
+	call fs_new
+	testl %eax, %eax
+	jnz 9f
+1:
+	leaq f_note(%rip), %rsi
+	jmp cmd_cat		// tail
+9:
+	ret
+
 	.section .rodata
 f_boot:	.asciz "boot.txt"
+f_note:	.asciz "note.txt"
+s_putc:	.asciz "PYROXENE PUT OK\n"
 e_nof:	.asciz "?\r\n"
 f_nl:	.asciz "\r\n"
 

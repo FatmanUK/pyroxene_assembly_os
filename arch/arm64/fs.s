@@ -12,11 +12,18 @@
 // fs_load is the program loader: one file into up to 4
 // fresh pmm pages (plist; zeroed, non-contiguous,
 // D/I-coherent), the task-owned code pages of an exec'd
-// task, mapped consecutively at UBASE. BSP main thread
-// only (the blk + pmm contracts).
+// task, mapped consecutively at UBASE. fs_new (M42)
+// appends a file: header with a REAL checksum (host tar
+// verifies it; fs_hdr never does) + one data sector +
+// the two zero end blocks, all staged in blk_buf
+// strictly AFTER the walk's last read — content must NOT
+// alias blk_buf. put_check creates note.txt whose
+// content IS the PUT OK line. BSP main thread only (the
+// blk + pmm contracts).
 
 	.section .text
 	.global fs_check, cmd_ls, cmd_cat, fs_load
+	.global fs_new, put_check
 
 fs_hdr:			// x0 header sector -> w0 0 a
 	stp x29, x30, [sp, #-16]!	// valid header /
@@ -309,8 +316,215 @@ fs_check:	// boot proof: cat boot.txt — its content
 9:
 	ret
 
+fs_oct:		// x0 val, x1 dst, w2 digits: zero-
+	add x1, x1, w2, uxtw	// padded octal text, no
+1:				// terminator
+	and w9, w0, #7
+	add w9, w9, #'0'
+	sub x1, x1, #1
+	strb w9, [x1]
+	lsr x0, x0, #3
+	subs w2, w2, #1
+	b.ne 1b
+	ret
+
+fs_end:		// -> x0 the append slot (the first
+	stp x29, x30, [sp, #-16]!	// end-of-archive
+	str x19, [sp, #-16]!	// sector) or -1: error,
+	mov x19, #0		// corrupt, past capacity
+1:
+	mov x0, x19
+	bl fs_hdr
+	cbnz w0, 2f
+	bl fs_size		// a file: skip its data
+	add x0, x0, #511
+	add x19, x19, x0, lsr #9
+	add x19, x19, #1
+	b 1b
+2:
+	mov x0, x19		// end OR error: re-read to
+	bl blk_read		// tell them apart — a bad
+	cbnz w0, 8f		// magic mid-archive is
+	ldr x9, =blk_buf	// corrupt, refuse to append
+	ldrb w9, [x9]
+	cbnz w9, 8f
+	mov x0, x19
+	b 9f
+8:
+	mov x0, #-1
+9:
+	ldr x19, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+fs_sum:		// internal: the ustar checksum — sum the
+	stp x29, x30, [sp, #-16]!	// header with the
+	ldr x9, =blk_buf	// field as 8 spaces, then
+	mov w10, #' '		// "%06o\0 " into it
+	mov w11, #8
+1:
+	add x12, x9, x11
+	strb w10, [x12, #147]
+	subs w11, w11, #1
+	b.ne 1b
+	mov x0, #0
+	mov w11, #0
+2:
+	ldrb w12, [x9, w11, uxtw]
+	add x0, x0, x12
+	add w11, w11, #1
+	cmp w11, #512
+	b.lo 2b
+	add x1, x9, #148
+	mov w2, #6
+	bl fs_oct
+	ldr x9, =blk_buf
+	strb wzr, [x9, #154]
+	mov w10, #' '
+	strb w10, [x9, #155]
+	ldp x29, x30, [sp], #16
+	ret
+
+fs_mkhdr:	// internal (fs_new's regs): a valid ustar
+	stp x29, x30, [sp, #-16]!	// header for the
+	mov x0, #0			// file in blk_buf
+	bl bfill
+	ldr x9, =blk_buf
+	mov x10, x19		// the name, NUL or space
+1:				// ended (fs_name's rule)
+	ldrb w11, [x10], #1
+	cmp w11, #' '
+	b.eq 2f
+	cbz w11, 2f
+	strb w11, [x9], #1
+	b 1b
+2:
+	mov x0, #420		// mode 0644; uid/gid 0
+	ldr x1, =blk_buf+100
+	mov w2, #7
+	bl fs_oct
+	mov x0, #0
+	ldr x1, =blk_buf+108
+	mov w2, #7
+	bl fs_oct
+	mov x0, #0
+	ldr x1, =blk_buf+116
+	mov w2, #7
+	bl fs_oct
+	mov x0, x21		// size; mtime 0
+	ldr x1, =blk_buf+124
+	mov w2, #11
+	bl fs_oct
+	mov x0, #0
+	ldr x1, =blk_buf+136
+	mov w2, #11
+	bl fs_oct
+	ldr x9, =blk_buf
+	mov w10, #'0'		// typeflag
+	strb w10, [x9, #156]
+	add x12, x9, #257	// magic/version offsets are
+	ldr w10, =0x61747375	// unencodable as scaled
+	str w10, [x12]		// immediates: "ustar" (+ the
+	mov w10, #'r'		// NUL bfill left) and "00"
+	strb w10, [x12, #4]
+	mov w10, #0x3030
+	add x12, x9, #263
+	strh w10, [x12]
+	ldp x29, x30, [sp], #16
+	b fs_sum		// tail: the checksum
+
+fs_wdat:	// internal (fs_new's regs): the content
+	stp x29, x30, [sp, #-16]!	// sector, then the
+	mov x0, #0	// two zero blocks that end the
+	bl bfill	// archive -> w0
+	ldr x9, =blk_buf
+	mov x10, x20
+	mov x11, x21
+	cbz x11, 2f
+1:
+	ldrb w12, [x10], #1
+	strb w12, [x9], #1
+	subs x11, x11, #1
+	b.ne 1b
+2:
+	add x0, x22, #1
+	bl blk_write
+	cbnz w0, 9f
+	mov x0, #0
+	bl bfill
+	add x0, x22, #2
+	bl blk_write
+	cbnz w0, 9f
+	add x0, x22, #3
+	bl blk_write
+9:
+	ldp x29, x30, [sp], #16
+	ret
+
+fs_new:		// x0 name, x1 content (NOT blk_buf), x2
+	stp x29, x30, [sp, #-16]!	// len <= 512: append
+	stp x19, x20, [sp, #-16]!	// the file -> w0 0
+	stp x21, x22, [sp, #-16]!	// ok / 1. BSP main
+	mov x19, x0		// thread only.
+	mov x20, x1
+	mov x21, x2
+	ldr x9, =virtio_blk
+	ldr x9, [x9]
+	cbz x9, 8f
+	ldrb w9, [x19]		// empty name
+	cbz w9, 8f
+	mov x9, #512		// one data sector max
+	cmp x21, x9
+	b.hi 8f
+	bl fs_end
+	tbnz x0, #63, 8f
+	mov x22, x0		// slot: hdr+data+2 zero
+	add x0, x0, #4		// blocks must stay below
+	ldr x9, =blk_cap	// the wblk scratch sector
+	ldr x9, [x9]		// (blk_cap-1)
+	cmp x0, x9
+	b.hs 8f
+	bl fs_mkhdr
+	mov x0, x22
+	bl blk_write
+	cbnz w0, 8f
+	bl fs_wdat
+	cbnz w0, 8f
+	mov w0, #0
+	b 9f
+8:
+	mov w0, #1
+9:
+	ldp x21, x22, [sp], #16
+	ldp x19, x20, [sp], #16
+	ldp x29, x30, [sp], #16
+	ret
+
+put_check:	// boot proof: create note.txt, whose
+	stp x29, x30, [sp, #-16]!	// content IS the PUT
+	ldr x9, =virtio_blk	// OK line, then cat it. A
+	ldr x9, [x9]		// persisted image already
+	cbz x9, 9f		// has one: skip the write
+	ldr x0, =f_note		// (idempotent re-boot)
+	bl fs_find
+	cbz w0, 1f
+	ldr x0, =f_note
+	ldr x1, =s_putc
+	mov x2, #16
+	bl fs_new
+	cbnz w0, 9f
+1:
+	ldr x1, =f_note
+	ldp x29, x30, [sp], #16
+	b cmd_cat		// tail
+9:
+	ldp x29, x30, [sp], #16
+	ret
+
 	.section .rodata
 f_boot:	.asciz "boot.txt"
+f_note:	.asciz "note.txt"
+s_putc:	.asciz "PYROXENE PUT OK\n"
 e_nof:	.asciz "?\r\n"
 f_nl:	.asciz "\r\n"
 

@@ -454,16 +454,34 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   assembler cannot do cross-section arithmetic).
   FileAlignment/SectionAlignment of 8 and one RWX section
   satisfy both OVMF and AAVMF.
-- ustar fs (M34, fs.s per arch): sequential header walk
-  over blk_read into blk_buf — no index, re-walked per
-  command (the disk is tiny); the walk stops on the zero
-  block, a read error or the device's IOERR past capacity,
-  so corrupt images terminate. ls/cat/fs_check are BSP
-  main thread only (the blk single-caller contract);
-  fs_put translates LF -> CRLF for the serial console.
-  fs_check cats boot.txt whose CONTENT is the
-  "PYROXENE FS OK" proof line — editing fs/boot.txt
-  breaks smoke by design.
+- ustar fs (M34, create M42, fs.s per arch): sequential
+  header walk over blk_read into blk_buf — no index,
+  re-walked per command (the disk is tiny); the walk
+  stops on the zero block, a read error or the device's
+  IOERR past capacity, so corrupt images terminate.
+  ls/cat/put/fs_check are BSP main thread only (the blk
+  single-caller contract); fs_put translates LF -> CRLF
+  for the serial console. fs_check cats boot.txt whose
+  CONTENT is the "PYROXENE FS OK" proof line — editing
+  fs/boot.txt breaks smoke by design. NAME TRAP: fs_put
+  is that cat PRINTER; the file CREATOR is fs_new
+  (name, content, len <= 512 -> 0/1): fs_end walks to
+  the append slot (re-reading to split true end / IO
+  error / corrupt magic — never append to corruption),
+  fs_mkhdr+fs_sum build a header with a REAL checksum
+  ("%06o\0 " over a spaces-filled field — host tar
+  VERIFIES it, exit 2 on mismatch, proven by flip-a-byte;
+  our fs_hdr never checks it), then header, content
+  sector, two zero end blocks are staged in blk_buf
+  strictly AFTER the walk's last read — fs_new content
+  must NOT alias blk_buf. Appends are duplicate-blind
+  (fs_find sees the oldest); only put_check dedupes
+  (skip-if-exists = idempotent on persisted images).
+  fs_new rejects when slot+4 would reach blk_cap-1 (the
+  wblk scratch). put_check creates note.txt whose
+  CONTENT is the PUT OK line and cats it every boot.
+  aarch64 trap: str/strh scaled immediates can't encode
+  offsets 257/263 — go through an add-register.
 - GAS trap: on aarch64 an extended-register ALU operand
   must name the W register: `add x0, x0, w11, uxtw`
   (x11 there is rejected).

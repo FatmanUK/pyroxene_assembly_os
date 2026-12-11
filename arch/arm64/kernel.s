@@ -94,6 +94,7 @@ entry:
 	bl blk_check		// sector 0 is a ustar header
 	bl wblk_check		// last-sector write roundtrip
 	bl fs_check		// cat boot.txt -> FS OK
+	bl put_check		// create note.txt -> PUT OK
 	bl rtc_check		// PL031 -> the DATE line
 	bl smp_init		// secondaries up (PSCI)
 	bl sched_init

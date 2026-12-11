@@ -120,7 +120,15 @@ the smoke test on every run:
   sequential header walk — `ls` and `cat <name>` in the
   shell, both harness-driven (`FS OK` on every boot is
   literally the content of `boot.txt`, cat'ed at boot;
-  `cat` of a missing name answers `?`).
+  `cat` of a missing name answers `?`). Files can be
+  **created**: `put <name>` appends a header (with a
+  real checksum), data and fresh end blocks — host GNU
+  tar, which verifies checksums, lists and extracts the
+  guest-written archive byte-exactly. `PUT OK` on every
+  boot is the content of a note.txt the kernel creates
+  and cats back through the device; on a persisted image
+  the creation is skipped, so what `put` wrote in one
+  boot is still there in the next.
 - **Shell**: serial monitor on the IRQ-fed RX ring
   (`help ticks date mem peek poke read ls cat ps kill
   spawn run send trap`) with task control — `kill`

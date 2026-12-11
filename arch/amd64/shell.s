@@ -174,6 +174,22 @@ cmd_read:		// read <hexsector>: the sector's
 	call con_puts
 	ret
 
+cmd_put:	// put <name>: append a one-line file
+	cmpb $0, (%rsi)	// (fixed content) to the archive;
+	jz 8f		// no name is the negative test
+	leaq s_note(%rip), %rdi
+	movl $17, %edx
+	call fs_new
+	testl %eax, %eax
+	jnz 8f
+	leaq s_save(%rip), %rsi
+	call con_puts
+	ret
+8:
+	leaq e_what(%rip), %rsi
+	call con_puts
+	ret
+
 cmd_write:	// write <hexsector> <hexqword>: fill a
 	pushq %rbp	// sector with the qword and read it
 	pushq %r12	// back — the roundtrip proof, or
@@ -437,7 +453,7 @@ c_send:	.asciz "send"
 c_date:	.asciz "date"
 c_run:	.asciz "run"
 e_what:	.asciz "?\r\n"
-h_txt:	.asciz "help ticks date mem peek <a> poke <a> <v> read <s> write <s> <v> ls cat <f> ps kill <n> spawn <n> run <f> send <n> <v> trap\r\n"
+h_txt:	.asciz "help ticks date mem peek <a> poke <a> <v> read <s> write <s> <v> ls cat <f> put <f> ps kill <n> spawn <n> run <f> send <n> <v> trap\r\n"
 c_read:	.asciz "read"
 c_writ:	.asciz "write"
 c_ls:	.asciz "ls"
@@ -445,6 +461,9 @@ c_cat:	.asciz "cat"
 s_read:	.asciz "PYROXENE READ "
 s_wrok:	.asciz "PYROXENE WRITE OK\r\n"
 s_derr:	.asciz "PYROXENE DISK ERR\r\n"
+c_put:	.asciz "put"
+s_note:	.asciz "PYROXENE NOTE OK\n"
+s_save:	.asciz "PYROXENE SAVED OK\r\n"
 	.balign 8
 ctab:	.quad c_help, cmd_help	// (word, handler) pairs;
 	.quad c_ticks, cmd_ticks	// mem reprints the
@@ -453,6 +472,7 @@ ctab:	.quad c_help, cmd_help	// (word, handler) pairs;
 	.quad c_poke, cmd_poke
 	.quad c_read, cmd_read
 	.quad c_writ, cmd_write
+	.quad c_put, cmd_put
 	.quad c_ls, cmd_ls
 	.quad c_cat, cmd_cat
 	.quad c_ps, cmd_ps

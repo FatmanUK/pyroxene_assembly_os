@@ -28,7 +28,7 @@ BASE=("PYROXENE MEM" "PYROXENE VM OK" "REUSE OK" \
 	"PYROXENE EXEC OK" "PYROXENE HELLO OK" \
 	"PYROXENE BIG OK" \
 	"PYROXENE DISK OK" "PYROXENE WBLK OK" \
-	"PYROXENE FS OK" \
+	"PYROXENE FS OK" "PYROXENE PUT OK" \
 	"PYROXENE DATE 2" \
 	"pyx>" "PYROXENE TRAP")
 
@@ -357,6 +357,7 @@ props() {
 			"hello.bin 00000000000000" \
 			"big.bin 0000000000001" \
 			"fat.bin 0000000000004400" \
+			"note.txt 0000000000000010" \
 			"PYROXENE SPAWNED" \
 			"Hello from the Pyroxene disk." \
 			"PYROXENE SENT" \
@@ -428,6 +429,53 @@ tasks() {
 		"PYROXENE SPAWNED 1"
 }
 
+# ---------------- persistence ------------------------------
+
+# Boots on an explicit COPY of fs.img (no snapshot): the
+# only prove boots whose writes must survive — host tar
+# then reads the mutated image (it verifies the header
+# checksum our fs_hdr never does: the interop proof).
+
+feed_put() {
+	wait_prompt || return
+	sleep 0.2
+	printf 'put\r'
+	sleep 0.3
+	printf 'trap\r'
+}
+
+persist() {
+	local d img
+	cp build/amd64/fs.img "$out/persist-amd64.img"
+	cp build/arm64/fs.img "$out/persist-arm64.img"
+	PQ_AMD="qemu-system-x86_64 -display none \
+		-serial stdio -no-reboot \
+		-drive format=raw,file=build/amd64/os.img \
+		-drive format=raw,file=$out/persist-amd64.img,if=none,id=fs0 \
+		-device virtio-blk-pci,drive=fs0"
+	PQ_ARM="qemu-system-aarch64 -M virt -cpu cortex-a57 \
+		-display none -serial stdio \
+		-kernel build/arm64/kernel.bin \
+		-drive format=raw,file=$out/persist-arm64.img,if=none,id=fs0 \
+		-device virtio-blk-device,drive=fs0"
+	run persist1-amd64 feed_put $PQ_AMD -smp 4
+	run persist1-arm64 feed_put $PQ_ARM -smp 4
+	for d in amd64 arm64; do
+		img="$out/persist-$d.img"
+		[ "$(grep -ac '^?' "$out/persist1-$d.log")" \
+			= 1 ] || \
+			bad "persist1-$d: bare put not refused"
+		tar -tf "$img" > "$out/ptar" 2>&1 || \
+			bad "persist1-$d: host tar rejects it"
+		grep -qx 'note.txt' "$out/ptar" || \
+			bad "persist1-$d: note.txt not listed"
+		tar -xOf "$img" note.txt 2>/dev/null | \
+			cmp -s - <(printf 'PYROXENE PUT OK\n') \
+			|| bad "persist1-$d: note.txt content"
+		chk persist1-$d "PYROXENE PUT OK"
+	done
+}
+
 # ---------------- negative tests --------------------------
 
 feed_neg() {
@@ -456,6 +504,7 @@ matrix
 props
 time_checks
 tasks
+persist
 negative
 
 exit $fail

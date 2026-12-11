@@ -8,18 +8,41 @@ real hardware via IP-KVM.
 
 Disk-writes track IN PROGRESS (approved 2026-12-11, live
 plan `~/.claude/plans/pyroxene.md`): M41 virtio-blk
-writes + snapshot=on artifact hygiene (landed). Next:
-M42 fs_new (create a file in the ustar archive, boot
-put_check, shell `put`, host-tar interop), M43 two-boot
-persistence proof in prove. Pool after this track:
-modern virtio, real-hardware disk, IOAPIC; amd64 PCID
-and board bring-up wait on hardware; grow `make prove`
-with every feature.
+writes + snapshot=on artifact hygiene, M42 fs_new (ustar
+file creation, put_check every boot, shell `put`,
+host-tar interop in prove's persist group) — landed.
+Next: M43 two-boot persistence proof in prove (harness
+only; the kernel side is done and was verified by hand).
+Pool after this track: modern virtio, real-hardware
+disk, IOAPIC; amd64 PCID and board bring-up wait on
+hardware; grow `make prove` with every feature.
 
 ## 2. State of Play
 
 Scaffold landed and smoke-tested (2026-12-07):
 
+- Milestone 42 (2026-12-11): files created on the disk.
+  fs_new (fs.s; NOT fs_put — that is the cat printer)
+  appends name/content(<= 512 B) to the archive: fs_end
+  walks to the append slot and refuses IO errors and
+  corrupt magic; fs_mkhdr + fs_oct + fs_sum build a
+  POSIX header with a real checksum ("%06o\0 " over a
+  spaces-filled field); header, content sector and two
+  zero end blocks are staged in blk_buf strictly after
+  the walk's last read (content must not alias blk_buf);
+  slot+4 must stay below blk_cap-1 (the wblk scratch).
+  put_check (every boot, after fs_check) creates
+  note.txt whose CONTENT is "PYROXENE PUT OK" and cats
+  it back through the device — skip-if-exists keeps
+  persisted images stable. Shell `put <name>` appends a
+  fixed "PYROXENE NOTE OK" line (SAVED OK / ? for no
+  name). prove grew the persist group (PASS 28 -> 30):
+  boots an explicit COPY (no snapshot), bare `put` must
+  be the log's only ?, and host GNU tar — which verifies
+  checksums, proven by a flip-a-byte experiment — lists
+  the mutated image and byte-compares note.txt. aarch64
+  trap hit: scaled str/strh immediates cannot encode
+  offsets 257/263 (magic/version) — add-register first.
 - Milestone 41 (2026-12-11): virtio-blk writes. A write
   is the read chain with header type T_OUT (1) and d1's
   WRITE flag dropped (the device READS write data);
@@ -509,6 +532,14 @@ Scaffold landed and smoke-tested (2026-12-07):
   present tests, arm64 `vm_lvl` invalid/block/table
   dispatch) and the UBASE list mapper `vm_ulist` in
   `arch/<arch>/vm.s`.
+- Type-parameterized virtqueue request (T_IN/T_OUT, d1
+  flag flip) + pattern roundtrip: `blk_desc`/`blk_rw`/
+  `wblk_check` in `arch/<arch>/blk.s`.
+- ustar header writer (field map, octal fields, the
+  "%06o\0 " checksum over a spaces-filled field) and the
+  end-aware append walk: `fs_mkhdr`/`fs_sum`/`fs_oct`/
+  `fs_end`/`fs_new` in `arch/<arch>/fs.s` — host tar
+  verifies what it writes.
 
 ## 5. Tested & Passing Status Confirmation
 
