@@ -6,21 +6,33 @@ Goal: a bare-metal assembly OS booting on amd64 and arm64
 (32-bit x86 dropped in M22), developed against QEMU, later
 real hardware via IP-KVM.
 
-Disk-writes track COMPLETE (approved and landed
-2026-12-11): M41 virtio-blk writes + snapshot=on
-artifact hygiene, M42 fs_new ustar file creation +
-host-tar interop, M43 the two-boot persistence proof
-(prove's persist group: boot 2 cats what boot 1 put).
-Next milestones to be decided in Plan Mode from the pool
-in `~/.claude/plans/pyroxene.md`: modern virtio 1.0
-transports, a real-hardware disk driver, IOAPIC; amd64
-PCID and board bring-up wait on hardware; grow
-`make prove` with every feature.
+Modern-virtio track IN PROGRESS (approved 2026-12-11,
+live plan `~/.claude/plans/pyroxene.md`): M44 harness
+hardening — prove's static group now enforces the amd64
+budgets (kernel.bin <= 16384, _end < 0x80000) that
+os.img's truncate previously made silent (landed). Next:
+M45 amd64 modern virtio-PCI (capability transport, fixed
+BAR4 rewrite — OVMF parks it at 0xc000000000, above the
+identity map), M46 arm64 virtio-mmio v2 (force-legacy=
+false in every attach string; v1 devices degrade to the
+diskless boot, counted as a negative).
 
 ## 2. State of Play
 
 Scaffold landed and smoke-tested (2026-12-07):
 
+- Milestone 44 (2026-12-11): the harness guards the
+  budgets. prove's static group asserts kernel.bin <=
+  16384 (os.img's `truncate -s 16896` silently CUTS an
+  oversize kernel — the 32-sector BIOS read area was
+  enforced by nothing) and amd64 _end < 0x80000 (the
+  EBDA line, previously a comment); static_checks also
+  gained the fail-counter PASS guard the other checkers
+  already had. Each bound was tightened to FAIL once
+  before being trusted ("prove the prover"). No kernel
+  bytes changed; PASS stays 32. Landed first so the
+  modern-virtio growth milestones land against live
+  guards.
 - Milestone 43 (2026-12-11): persistence across boots —
   pure harness, zero kernel bytes (that was the point:
   M41/M42 already made the bytes durable; M43 asserts
@@ -554,6 +566,14 @@ Scaffold landed and smoke-tested (2026-12-07):
   verifies what it writes.
 
 ## 5. Tested & Passing Status Confirmation
+
+`./scripts/smoke.sh` and `./scripts/prove.sh` on
+2026-12-11 (milestone 44): prove exits 0 with 32 PASS
+lines; the static group now additionally asserts
+kernel.bin 13376 <= 16384 and _end 0x53280 < 0x80000 —
+each bound was tightened to FAIL once, then restored
+("prove the prover"). smoke 4/4 unchanged (no kernel
+bytes). Prior record:
 
 `./scripts/smoke.sh` and `./scripts/prove.sh` on
 2026-12-11 (milestone 43): prove exits 0 with 32 PASS

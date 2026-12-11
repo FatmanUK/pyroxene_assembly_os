@@ -40,11 +40,12 @@ in QEMU until real hardware (IP-KVM) is available.
 - `make smoke` — four boots (BIOS amd64, Image arm64,
   both UEFI), assert the full feature list per boot
 - `make prove` — proving harness (`scripts/prove.sh`):
-  static artifact/style proofs, a RAM/CPU boot matrix
-  (512M/3G/6G; -smp 1/2 and gic-version=3 runs),
+  static artifact/style/budget proofs, a RAM/CPU boot
+  matrix (512M/3G/6G; -smp 1/2 and gic-version=3 runs),
   shell-driven property tests (incl. a >4 GiB poke/peek
-  roundtrip and a kill/spawn lifecycle), exact-fault
-  negative tests — 24 checks
+  roundtrip and a kill/spawn lifecycle), two-boot
+  persistence + host-tar interop, exact-fault negative
+  tests — 32 PASS lines
 
 Toolchain: clang/lld 18 (integrated assembler),
 llvm-objcopy, qemu-system-{x86_64,aarch64} 8.2,
@@ -601,4 +602,11 @@ ovmf + qemu-efi-aarch64 2024.02 (firmware for UEFI runs).
   two harness holes: a checker that prints PASS even after
   a failed assertion (compare the fail counter before and
   after), and a gate command that pipes prove through grep
-  and so masks its exit code.
+  and so masks its exit code. M44 closed two more: nothing
+  enforced the amd64 budgets — os.img's `truncate -s`
+  silently CUTS a kernel.bin past 16384 (the 32-sector
+  BIOS read area) and no check pinned _end below the
+  0x80000 EBDA line; prove's static group now asserts
+  both (and static_checks itself got the fail-counter
+  guard it preached). "Prove the prover": a new bound is
+  trusted only after it has been tightened to FAIL once.

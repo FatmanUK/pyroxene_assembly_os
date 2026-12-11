@@ -407,6 +407,14 @@ this way. Append to it whenever a new decision is made.
   and boot 2 never runs `put`. Durability is a property
   of what M41/M42 already wrote, so the right proof is
   observation, not mechanism.
+- **Budget guards land before the growth milestone**
+  (M44): the modern-virtio track grows amd64 text, so
+  the kernel.bin <= 16384 and _end < 0x80000 checks
+  enter prove FIRST, as their own commit — a budget
+  check added in the same commit as the growth it
+  guards has never been seen to fail, and os.img's
+  truncate makes an overrun silent. Each bound was
+  tightened to FAIL once before being trusted.
 - **One DATE line format on both arches** ("PYROXENE
   DATE YYYY-MM-DD HH:MM:SS", digits written over a
   preset template): rtc_check prints it at boot (smoke

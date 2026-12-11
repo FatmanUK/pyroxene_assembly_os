@@ -38,12 +38,23 @@ st() { stat -c %s "$1"; }
 hx() { od -A n -t x1 -j "$2" -N "$3" "$1" | tr -d ' \n'; }
 
 static_checks() {
-	local f viol
+	local f viol e pre=$fail
 	f=build/amd64/boot.bin
 	[ "$(st $f)" = 512 ] || bad "$f: not 512 bytes"
 	[ "$(hx $f 510 2)" = 55aa ] || bad "$f: no 0xaa55"
 	f=build/amd64/os.img
 	[ "$(st $f)" = 16896 ] || bad "$f: image size"
+	# budget guards: os.img's truncate silently CUTS an
+	# oversize kernel (32-sector BIOS read area), and
+	# nothing else enforces the 0x80000 EBDA line
+	f=build/amd64/kernel.bin
+	[ "$(st $f)" -le 16384 ] || \
+		bad "$f: exceeds the 32-sector kernel area"
+	e=$(nm build/amd64/kernel.elf | \
+		awk '$2 == "B" && $3 == "_end" { print $1 }')
+	[ -n "$e" ] || bad "kernel.elf: no _end symbol"
+	[ "$((16#$e))" -lt "$((0x80000))" ] || \
+		bad "amd64 _end 0x$e: above the EBDA line"
 	f=build/arm64/kernel.bin
 	[ "$(hx $f 0 2)" = 4d5a ] || bad "$f: no MZ"
 	[ "$(hx $f 56 4)" = 41524d64 ] || bad "$f: no ARM64"
@@ -81,7 +92,9 @@ static_checks() {
 			{ print F ":" FNR }'
 	done)
 	[ -z "$viol" ] || bad "columns: $viol"
-	echo "PASS static"
+	# PASS only if nothing above failed (the fail-counter
+	# lesson: a checker must not print PASS past a bad)
+	[ "$pre" = "$fail" ] && echo "PASS static"
 }
 
 # ---------------- boot driving ----------------------------
