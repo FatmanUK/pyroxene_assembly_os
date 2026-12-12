@@ -18,8 +18,10 @@ in QEMU until real hardware (IP-KVM) is available.
 - Keep `docs/HANDOFF.md` current at every milestone
   commit (last commit, gate status, remaining plan work)
   so the user can hand off to a fresh session at any
-  point. Remind the user to hand off when a plan
-  completes or the session runs long.
+  point. Remind the user to hand off only when the
+  session runs long (>30 responses / nearing
+  compaction), per `RULES.md` — track completion is
+  NOT a handoff trigger.
 - Record every design decision (a choice that could have
   gone another way, plus the reasoning) in
   `docs/DECISIONS.md` as it is made; traps and lessons
